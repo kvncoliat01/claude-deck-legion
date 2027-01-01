@@ -530,6 +530,8 @@ class Plugin:
         self._load()
         self.recorder.mic = self.mic
         self.chords = deck_tools.ChordWatcher(self._ptt_down, self._ptt_up, decky.logger.info)
+        self.approval_buttons = deck_tools.ApprovalButtons()
+        self.chords.on_words = self._approval_keys
         self._bind_chords()
         self.chords.start()
         with open(MCP_CONFIG, "w") as f:
@@ -892,6 +894,20 @@ class Plugin:
             lines.append(f"Battery: {bat}")
         head = "<deck_context>\n" + "\n".join(lines) + "\n</deck_context>\n\n" if lines else ""
         return head + prompt
+
+    async def _approval_keys(self, lo, hi):
+        """Y1 + A allows, Y1 + B denies the oldest pending tool approval (v1.0.21): over a game the
+        pop-up shows but touches go to the game on the Legion Go S. Only a press made after the card
+        appeared counts; questions and plans still need the panel."""
+        which = self.approval_buttons.step(lo, hi)
+        if not which:
+            return
+        cards = sorted((c for c in self.asks.values() if c.get("kind") == "tool"), key=lambda c: c.get("ts", 0))
+        if not cards:
+            return
+        card = cards[0]
+        decky.logger.info("approval %s by controller (Y1 + %s)", which, "A" if which == "allow" else "B")
+        await self.answer(card["id"], which)
 
     async def answer(self, rid, decision, answers=None):
         """Resolve an approval card. decision: allow | always | deny.

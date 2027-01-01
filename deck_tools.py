@@ -1050,6 +1050,29 @@ def find_controller():
     return p.path if p else None
 
 
+# Approval buttons (v1.0.21): over a game the Allow/Deny pop-up can't take touches on the Legion Go S,
+# so a pending approval can be answered with the controller. The back paddle has to be held, so a
+# plain A or B meant for the game never answers it. (low, high) masks: Y1/L4 + A, Y1/L4 + B.
+APPROVE_CHORD = (0x80, 0x200)
+DENY_CHORD = (0x20, 0x200)
+
+
+class ApprovalButtons:
+    """Fires once per press (pressed after the card appeared, not held over from before)."""
+
+    def __init__(self):
+        self.prev = {"allow": False, "deny": False}
+
+    def step(self, lo, hi):
+        out = None
+        for name, (mlo, mhi) in (("allow", APPROVE_CHORD), ("deny", DENY_CHORD)):
+            down = (lo & mlo) == mlo and (hi & mhi) == mhi
+            if down and not self.prev[name] and out is None:
+                out = name
+            self.prev[name] = down
+        return out
+
+
 class ChordWatcher:
     """Reads the controller directly (alongside Steam, not instead of it) and reports when a
     button chord is pressed and released, even while a game has focus.
@@ -1067,6 +1090,7 @@ class ChordWatcher:
         self.error = None  # why reading stopped last time, for the input readout
         self.raw = b""  # the latest raw report, for the input readout
         self.reports = 0
+        self.on_words = None  # async (low, high) -> None, called on every report (approval buttons)
 
     def debug(self):
         """What the watcher sees right now, for Settings > Controller input."""
@@ -1179,6 +1203,12 @@ class ChordWatcher:
         self.words = (lo, hi)
         if self.capturing:
             return
+        if self.on_words:
+            try:
+                await self.on_words(lo, hi)
+            except Exception as e:
+                if self.log:
+                    self.log(f"approval buttons: {e}")
         for role, chord in self.bindings.items():
             mlo, mhi = chord_masks(chord)
             down = bool(mlo or mhi) and (lo & mlo) == mlo and (hi & mhi) == mhi

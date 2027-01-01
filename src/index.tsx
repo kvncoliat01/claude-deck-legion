@@ -353,7 +353,8 @@ function AskOverGame() {
               Allow
             </DialogButton>
           </Focusable>
-          <div style={{ fontSize: "12px", color: v("dim") }}>B denies. You can also answer in the Claude panel.</div>
+          <div style={{ fontSize: "13px", color: v("body"), fontWeight: 600 }}>Hold Y1 and press A to allow. Hold Y1 and press B to deny.</div>
+          <div style={{ fontSize: "12px", color: v("dim") }}>You can also answer in the Claude panel.</div>
         </Stack>
       </div>
     </Root>

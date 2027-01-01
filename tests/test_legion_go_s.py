@@ -806,6 +806,44 @@ class ReportUploads(unittest.TestCase):
                 self.p._upload_report("oops " + tok, "y.json")
 
 
+class ApprovalByController(unittest.TestCase):
+    """v1.0.21: over a game the pop-up showed but touches went to the game; Y1 + A / Y1 + B answer it."""
+
+    def test_edges_and_needs_paddle(self):
+        b = dt.ApprovalButtons()
+        self.assertIsNone(b.step(0x80, 0))          # A alone: the game's
+        self.assertIsNone(b.step(0, 0x200))         # Y1 alone
+        self.assertEqual(b.step(0x80, 0x200), "allow")
+        self.assertIsNone(b.step(0x80, 0x200))      # still held: once only
+        self.assertIsNone(b.step(0, 0))
+        self.assertEqual(b.step(0x20, 0x200), "deny")
+
+    def test_held_before_card_does_not_answer(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        async def emit(name, data=None):
+            pass
+        fake.emit = emit
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        p = main.Plugin.__new__(main.Plugin)
+        p.approval_buttons = dt.ApprovalButtons()
+        p.asks = {}
+        answered = []
+        async def answer(rid, d, answers=None):
+            answered.append((rid, d))
+        p.answer = answer
+        asyncio.run(p._approval_keys(0x80, 0x200))   # held with no card
+        p.asks = {"r1": {"id": "r1", "kind": "tool", "ts": 1}, "q": {"id": "q", "kind": "question", "ts": 0}}
+        asyncio.run(p._approval_keys(0x80, 0x200))   # still held: no answer
+        self.assertEqual(answered, [])
+        asyncio.run(p._approval_keys(0, 0))
+        asyncio.run(p._approval_keys(0x20, 0x200))
+        self.assertEqual(answered, [("r1", "deny")])
+
+
 class MicBadgeEvents(unittest.TestCase):
     """v1.0.13: the mic badge shows "Ready" the moment the combo is pressed, then "Listening"."""
 

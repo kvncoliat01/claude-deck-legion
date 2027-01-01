@@ -3,6 +3,10 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.21
+- The FPS slider now follows Claude's cap on the Legion Go S (Kevin confirmed on v1.0.20: 90 FPS in the game and on the slider).
+- Approve with the controller. Over a game, the Allow or Deny pop-up showed but taps went through to the game. Now hold Y1 and press A to allow, or hold Y1 and press B to deny. The back paddle has to be held, so a plain A or B meant for the game never answers it, and only a press made after the pop-up appears counts. The pop-up says so. Questions and plans still wait in the Claude panel.
+
 ## v1.0.20
 - Teach the FPS slider found where the slider saves. Kevin's Legion Go S report (slider moved from 77 to 63) showed it: the Quick Access slider saves the frame limit with Steam's client settings call, as a one-field settings message that held 63. Teach now learns that message, and when Claude sets an FPS cap it sends the same message with its number, so the slider shows Claude's cap. Teach once more after updating.
 - Remote debug (SSH) one-time setup is now a short command: the rule is saved as a small script in your home folder, so it's `sudo bash ~/.local/share/claude-deck/ssh-setup.sh`. When SSH is already on, Settings shows the easiest way first: one command to run on your PC (`ssh -t deck@<address> 'sudo bash ...'`), typing your Legion password when asked. Konsole stays as the other way.

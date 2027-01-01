@@ -114,7 +114,7 @@ game's performance settings, looks up recommended Legion Go S settings for it on
 short list: what it can change for you (each with an approval card) and what to set in the game's menu.
 
 **Permission pop-up.** When Claude needs your OK, Deny and Allow pop up over the game, so you don't
-have to open the Quick Access menu. Nothing happens unless you press Allow.
+have to open the Quick Access menu. Nothing happens unless you press Allow. Over a game, answer it with the controller: hold Y1 and press A to allow, or hold Y1 and press B to deny.
 
 **Teach the FPS slider.** Tap it in Settings and move the Quick Access frame-limit slider to the number
 shown. After that, an FPS cap Claude sets also shows on the slider.
