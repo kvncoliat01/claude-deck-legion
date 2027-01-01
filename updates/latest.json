@@ -1,6 +1,6 @@
 {
-  "version": "1.0.13",
-  "zip": "claude-deck-1.0.13.zip",
-  "sha256": "ef13873e7701777f0d84b263162dbc084081ea080a3cc36ccdcf70833495f98b",
-  "notes": "A mic in the bottom-right corner while hold to ask listens (Ready, Listening, Sending). The FPS cap now goes through gamescope's frame limiter, the cap the game actually gets, and is read back from it."
+  "version": "1.0.14",
+  "zip": "claude-deck-1.0.14.zip",
+  "sha256": "db984c4e942216387ca2ecf171dcbca989c61942104898c734377f0371fd3e36",
+  "notes": "The FPS cap now goes to gamescope the way the Quick Access slider sends it. Claude no longer blames the game when a slider cap holds it, and the Performance check lists every FPS value it finds."
 }
