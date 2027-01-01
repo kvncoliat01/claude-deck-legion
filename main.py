@@ -48,6 +48,7 @@ UPDATES_RAW = f"https://raw.githubusercontent.com/{REPO}/master/updates/"
 # its owner, and is never logged, shown or put in a report. Without a token the report is only
 # copied to the clipboard and saved locally.
 REPORTS_REPO = "kvncoliat01/claude-deck-reports"
+SSH_RULE_FILE = "/etc/polkit-1/rules.d/49-claude-deck-sshd.rules"
 REPORT_TOKEN_FILE = os.path.join(HOME, ".local/state/claude-deck/secrets/reports-token")
 UPDATE_ZIP_RE = re.compile(r"^claude-deck-\d+(\.\d+){1,3}\.zip$")
 UPDATE_DIR = os.path.join(HOME, ".cache/claude-deck/update")
@@ -669,9 +670,9 @@ class Plugin:
             return {"error": str(e)}
 
     # --- Settings > Remote debug (SSH), for testing (v1.0.19) -------------------------------------
-    # Shows whether SteamOS's own sshd is running and the handheld's address. The plugin doesn't run
-    # as root, so turning SSH on or off is the user's step in Konsole (v1.0.18's switch was refused).
-    # Claude Deck never sets, reads or stores a password.
+    # The plugin doesn't run as root (v1.0.18's switch was refused), and it won't ask for root. A
+    # one-time polkit rule the user adds in Konsole lets this user start and stop sshd.service only;
+    # then the switch works from Game Mode. Claude Deck never sets, reads or stores a password.
     async def _run(self, *cmd, timeout=20):
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.PIPE, env=deck_tools.clean_env())
@@ -688,7 +689,31 @@ class Plugin:
             return {"error": str(e)}
         fields = pw.split()
         return {"on": active == "active", "enabled": enabled == "enabled", "ip": _lan_ip(), "user": user,
-                "has_password": len(fields) > 1 and fields[1] == "P"}
+                "has_password": len(fields) > 1 and fields[1] == "P", "setup_line": self._ssh_setup_line(user)}
+
+    def _ssh_setup_line(self, user):
+        """The one line the user pastes in Konsole once (sudo asks for their own password). It adds a
+        polkit rule that lets only this user start, stop or restart sshd.service, nothing else."""
+        rule = ('polkit.addRule(function(a,s){if(a.id=="org.freedesktop.systemd1.manage-units"'
+                '&&a.lookup("unit")=="sshd.service"&&s.user=="' + user + '"'
+                '&&["start","stop","restart"].indexOf(a.lookup("verb"))>=0)return polkit.Result.YES;});')
+        return f"echo '{rule}' | sudo tee {SSH_RULE_FILE}"
+
+    async def set_remote_debug(self, on):
+        """Settings > Remote debug: start or stop sshd (v1.0.19). Works once the one-time polkit rule is
+        in place; until then the answer carries the line to paste. Start and stop only: this never
+        changes whether SSH starts at boot."""
+        st = await self.remote_debug_status()
+        try:
+            code, _, err = await self._run("systemctl", "--no-ask-password", "start" if on else "stop", "sshd")
+        except Exception as e:
+            return dict(st, error=str(e))
+        if code != 0:
+            denied = bool(re.search(r"denied|authenticat|not authorized|interactive", err, re.I))
+            return dict(st, error="SSH needs the one-time setup line first." if denied else (err.splitlines()[-1] if err else "systemctl failed"),
+                        needs_setup=denied)
+        decky.logger.info("remote debug (sshd) %s", "started" if on else "stopped")
+        return await self.remote_debug_status()
 
     def _report_token(self):
         try:

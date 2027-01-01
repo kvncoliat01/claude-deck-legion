@@ -706,7 +706,51 @@ class ReportUploads(unittest.TestCase):
         self.assertEqual(st["ip"], "192.168.1.20")
         self.assertFalse(st["on"])
         self.assertFalse(st["has_password"])
-        self.assertFalse(hasattr(self.p, "set_remote_debug"))
+
+    def test_remote_debug_switch_needs_setup_then_works(self):
+        state = {"allowed": False, "active": "inactive"}
+        async def run(*cmd, timeout=20):
+            if cmd[0] == "passwd":
+                return 0, f"{cmd[2]} P 2027-01-01 0 99999 7 -1", ""
+            if cmd[1] in ("start", "stop") or (len(cmd) > 2 and cmd[2] in ("start", "stop")):
+                if not state["allowed"]:
+                    return 1, "", "Failed to start sshd.service: Access denied"
+                state["active"] = "active" if "start" in cmd else "inactive"
+                return 0, "", ""
+            return 0, {"is-active": state["active"], "is-enabled": "disabled"}[cmd[1]], ""
+        self.p._run = run
+        with mock.patch.object(self.main, "_lan_ip", lambda: "192.168.1.20"):
+            r = asyncio.run(self.p.set_remote_debug(True))
+            self.assertTrue(r["needs_setup"])
+            line = r["setup_line"]
+            self.assertIn('a.lookup("unit")=="sshd.service"', line)
+            self.assertIn("sudo tee /etc/polkit-1/rules.d/", line)
+            self.assertNotIn("enable", line)
+            state["allowed"] = True
+            r = asyncio.run(self.p.set_remote_debug(True))
+            self.assertTrue(r["on"])
+            self.assertNotIn("error", r)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_polkit_rule_allows_only_sshd_start_stop(self):
+        import subprocess
+        line = self.main.Plugin._ssh_setup_line(self.p, "deck")
+        rule = line.split("'")[1]
+        js = """
+        const polkit = { Result: { YES: "yes" }, rules: [], addRule(f) { this.rules.push(f); } };
+        """ + rule + """
+        const f = polkit.rules[0];
+        const ask = (id, unit, verb, user) => f({ id, lookup: k => ({ unit, verb })[k] }, { user }) || "no";
+        console.log(JSON.stringify([
+          ask("org.freedesktop.systemd1.manage-units", "sshd.service", "start", "deck"),
+          ask("org.freedesktop.systemd1.manage-units", "sshd.service", "stop", "deck"),
+          ask("org.freedesktop.systemd1.manage-units", "sshd.service", "start", "other"),
+          ask("org.freedesktop.systemd1.manage-units", "sddm.service", "stop", "deck"),
+          ask("org.freedesktop.systemd1.manage-unit-files", "sshd.service", "enable", "deck"),
+        ]));
+        """
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout), ["yes", "yes", "no", "no", "no"])
 
     def test_upload_goes_to_private_repo_and_never_carries_token(self):
         tok = "github_" + "pat_" + "B" * 40

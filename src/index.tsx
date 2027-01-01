@@ -546,24 +546,42 @@ async function continueOnPhone() {
 
 const remoteDebugStatus = callable<[], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("remote_debug_status");
 
-/** Settings > Remote debug (SSH), testing only (v1.0.19). The plugin doesn't run as root, so it can't
- *  turn SSH on itself: it shows whether SSH is running, the address, and the Konsole steps. */
+type SshState = { on?: boolean; enabled?: boolean; ip?: string | null; user?: string; has_password?: boolean; setup_line?: string; error?: string; needs_setup?: boolean };
+const setRemoteDebug = callable<[on: boolean], SshState>("set_remote_debug");
+
+/** Settings > Remote debug (SSH), testing only (v1.0.19). The plugin isn't root; after a one-time
+ *  Konsole line (a polkit rule for sshd start and stop only), this switch works from Game Mode. */
 function RemoteDebugRow() {
-  const [st, setSt] = useState<{ on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>({});
-  const refresh = () => remoteDebugStatus().then(setSt, () => setSt({ error: "unavailable" }));
+  const [st, setSt] = useState<SshState>({});
+  const [copied, setCopied] = useState(false);
+  const refresh = () => remoteDebugStatus().then((r) => setSt(r as SshState), () => setSt({ error: "unavailable" }));
   useEffect(() => { refresh(); }, []);
   const user = st.user ?? "deck";
-  const line = st.error
-    ? `Couldn't read SSH's status: ${st.error}`
-    : st.on
-      ? `SSH is on. From your PC: ssh ${user}@${st.ip ?? "this handheld's address"}. When you're done testing, turn it off in Konsole with: sudo systemctl disable --now sshd`
-      : `SSH is off. For testing only, turn it on in Desktop Mode: open Konsole, ${st.has_password ? "" : "run passwd once to set a password, then "}run sudo systemctl enable --now sshd. Then come back here and tap Check again.`;
+  const desc = st.on
+    ? `On. From your PC: ssh ${user}@${st.ip ?? "this handheld's address"}. Turn it off when you're done testing.${st.enabled ? " It also starts at boot; run sudo systemctl disable sshd once in Konsole to stop that." : ""}`
+    : "For testing only. Opens SSH on your home network so a PC can watch Steam live. Off stops it.";
   return (
-    <PanelSectionRow>
-      <Field label="Remote debug (SSH)" description={line} childrenLayout="below">
-        <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={refresh}>Check again</DialogButton>
-      </Field>
-    </PanelSectionRow>
+    <>
+      <PanelSectionRow>
+        <ToggleField label="Remote debug (SSH)" description={desc} checked={!!st.on}
+          onChange={async (on) => {
+            const r = await setRemoteDebug(on);
+            setSt(r);
+            if (r.error && !r.needs_setup) toaster.toast({ title: "Remote debug", body: `Couldn't turn it ${on ? "on" : "off"}: ${r.error}` });
+          }} />
+      </PanelSectionRow>
+      {st.needs_setup && st.setup_line && (
+        <PanelSectionRow>
+          <Field label="One-time setup" description={`In Desktop Mode, open Konsole${st.has_password ? "" : ", run passwd once to set a password"}, then paste this line and enter your password. Then tap I ran it and turn the switch on. It lets Claude Deck start and stop SSH only, nothing else.`} childrenLayout="below">
+            <div style={{ fontFamily: v("mono"), fontSize: "11px", background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", wordBreak: "break-all", userSelect: "text" }}>{st.setup_line}</div>
+            <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+              <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={() => copyText(st.setup_line!).then((ok) => ok && setCopied(true))}>{copied ? "Copied" : "Copy line"}</DialogButton>
+              <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={refresh}>I ran it</DialogButton>
+            </Focusable>
+          </Field>
+        </PanelSectionRow>
+      )}
+    </>
   );
 }
 
