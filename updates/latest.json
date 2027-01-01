@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7",
-  "zip": "claude-deck-1.0.7.zip",
-  "sha256": "1a63003668b189e6bd1730e22aeb4775eb36040c818c45947560f0fbf22031b5",
-  "notes": "New Make it smoother button under Now playing: Claude checks the game's performance settings, looks up recommended Legion Go S settings for it, and suggests a short list. Changes it can make still ask first."
+  "version": "1.0.8",
+  "zip": "claude-deck-1.0.8.zip",
+  "sha256": "5fed7b4ea171f2d9b54dcda5062842d63bbd74285d37ede02375517441f8f258",
+  "notes": "Fixes the FPS cap and other Steam tools on newer SteamOS (the reading push error), picks the right Steam tab, gives plain errors with the Quick Access Performance tab as the fallback, and starts Steam hooks one by one."
 }
