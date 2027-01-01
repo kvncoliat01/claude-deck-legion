@@ -3,6 +3,10 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.14
+- The FPS cap now also goes to gamescope the way Steam sends it: gamescope's app frame-rate override (the call behind the Quick Access slider, via `gamescopectl debug_set_fps_limit`). v1.0.13 only set gamescope's older GAMESCOPE_FPS_LIMIT property, which Steam's own override replaces whenever Steam re-applies its settings. The property is still set too, as a fallback and for reading back.
+- Claude now says plainly that an FPS cap is a maximum: if a game already runs below the cap (say 55 FPS with a 60 cap), the cap can't make it faster, so it suggests a lower cap.
+
 ## v1.0.13
 - Hold to ask and dictate now show a mic in the bottom-right corner of the screen, over the game, in place of the "Listening…" text bar:
   - **Ready** (grey ring): the buttons are down and the mic is starting.

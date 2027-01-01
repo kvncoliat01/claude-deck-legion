@@ -94,7 +94,8 @@ and offer an alternative; don't retry the same thing. Some actions (sudo, unlock
 partition, formatting disks) are blocked outright by plugin policy.
 - Use the `steam` MCP tools to manage games: list/launch/stop games, launch options, Proton \
 versions, performance (FPS limit, TDP, refresh rate). Changing performance settings always shows \
-the user an approval card first; say what you'd change and why. `steam_js` runs arbitrary JavaScript in \
+the user an approval card first; say what you'd change and why. An FPS cap is a maximum: it \
+can't make a game run faster, so when the game already runs below a cap, say so and suggest a lower cap. `steam_js` runs arbitrary JavaScript in \
 Steam's UI context (SteamClient, appStore, collectionStore, settingsStore...) for anything else.
 - Performance tools only work while Steam is in Game Mode.
 - Each user message may start with a <deck_context> block (current game, battery, performance \

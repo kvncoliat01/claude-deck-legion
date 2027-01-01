@@ -387,7 +387,7 @@ class GamescopeFpsCap(unittest.TestCase):
         spec.loader.exec_module(sm)
         return sm
 
-    def run_with(self, gs_values, store='{"applied": ["fps_limit (already set)"]}', store_raises=None, fps=60):
+    def run_with(self, gs_values, store='{"applied": ["fps_limit (already set)"]}', store_raises=None, fps=60, ctl=False):
         sm = self.sm()
         vals = list(gs_values)
         set_calls = []
@@ -398,7 +398,8 @@ class GamescopeFpsCap(unittest.TestCase):
             return store
         with mock.patch.object(sm, "cdp_eval", cdp), \
                 mock.patch.object(sm.deck_tools, "gamescope_fps_limit", lambda: vals.pop(0) if vals else None), \
-                mock.patch.object(sm.deck_tools, "set_gamescope_fps_limit", lambda v: set_calls.append(v)):
+                mock.patch.object(sm.deck_tools, "set_gamescope_fps_limit", lambda v: set_calls.append(v)), \
+                mock.patch.object(sm.deck_tools, "gamescopectl_set_fps", lambda v: ctl):
             text, err = sm.call_tool("set_performance", {"fps_limit": fps})
         return text, err, set_calls
 
@@ -408,6 +409,14 @@ class GamescopeFpsCap(unittest.TestCase):
         r = json.loads(text)
         self.assertEqual((r["gamescope_before"], r["gamescope_fps_limit"], r["already_set"]), (57, 60, False))
         self.assertEqual(calls, [60])
+
+    def test_gamescopectl_route(self):
+        # Same override Steam sends; the property read-back may lag behind it.
+        text, err, calls = self.run_with([55, 55], fps=40, ctl=True)
+        self.assertFalse(err)
+        r = json.loads(text)
+        self.assertIn("gamescope override (as Steam sends it)", r["routes"])
+        self.assertIn("only holds the frame rate down", r["note"])
 
     def test_gamescope_still_old(self):
         text, err, _ = self.run_with([57, 57])

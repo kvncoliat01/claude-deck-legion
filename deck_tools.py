@@ -79,6 +79,23 @@ def gamescope_fps_limit():
     return 0 if r.returncode == 0 and "not found" in (r.stdout + r.stderr) else None
 
 
+def gamescopectl_set_fps(fps):
+    """Set gamescope's frame limiter the way Steam itself does: gamescope's app refresh-cycle
+    override (Steam sends it over the gamescope_control protocol; gamescopectl's debug_set_fps_limit
+    command makes the same call). True when gamescopectl ran it."""
+    import subprocess
+    exe = shutil.which("gamescopectl", path=clean_env()["PATH"])
+    if not exe or not game_mode():
+        return False
+    env = clean_env()
+    env.setdefault("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    try:
+        r = subprocess.run([exe, "debug_set_fps_limit", str(int(fps))], env=env, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and "Failed" not in (r.stderr or "")
+
+
 def set_gamescope_fps_limit(fps):
     r = _xprop("-f", "GAMESCOPE_FPS_LIMIT", "32c", "-set", "GAMESCOPE_FPS_LIMIT", str(int(fps)))
     if r.returncode != 0:

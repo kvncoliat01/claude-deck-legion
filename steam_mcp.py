@@ -816,24 +816,34 @@ def set_fps_limit(t, args):
         if re.search(r"isn't a cap Steam offers|too low|only available in Game Mode", store_error):
             return store_error, True
     before = deck_tools.gamescope_fps_limit()
+    note = ("An FPS cap only holds the frame rate down. If the game already runs below the cap "
+            "(for example 55 FPS with a 60 cap), it can't make it faster; pick a cap below what the game reaches.")
+    # Route 1 for gamescope: the same override Steam sends (gamescopectl debug_set_fps_limit).
+    via_ctl = False
+    try:
+        via_ctl = deck_tools.gamescopectl_set_fps(v)
+    except Exception:
+        via_ctl = False
+    # Route 2: gamescope's GAMESCOPE_FPS_LIMIT root property, which can also be read back.
+    gs_error = None
     try:
         deck_tools.set_gamescope_fps_limit(v)
         after = deck_tools.gamescope_fps_limit()
     except Exception as e:
-        after, gs_error = None, str(e)
-    else:
-        gs_error = None
-    if after is None:
-        # No gamescope limiter to reach (not in Game Mode, or no xprop): Steam's settings decide.
+        after, gs_error = deck_tools.gamescope_fps_limit() if via_ctl else None, str(e)
+    if after is None and not via_ctl:
+        # No gamescope limiter to reach (not in Game Mode, or no xprop/gamescopectl): Steam's settings decide.
         if store_error:
             return store_error, True
-        return json.dumps(dict(store or {}, gamescope="not reachable" + (f" ({gs_error})" if gs_error else "")))[:MAX_OUTPUT], False
-    if after != v:
+        return json.dumps(dict(store or {}, gamescope="not reachable" + (f" ({gs_error})" if gs_error else ""), note=note))[:MAX_OUTPUT], False
+    if not via_ctl and after != v:
         return (f"The FPS cap didn't take: the game's frame limiter (gamescope) still shows "
                 f"{after or 'no'} FPS cap, and Steam's settings {('said: ' + store_error) if store_error else 'were updated'}. "
                 "Set it in the Quick Access menu's Performance tab."), True
-    out = {"fps_limit": v, "verified": True, "gamescope_fps_limit": after, "gamescope_before": before,
-           "already_set": before == v, "steam_settings": store if store is not None else {"error": store_error}}
+    out = {"fps_limit": v, "verified": after == v, "gamescope_fps_limit": after, "gamescope_before": before,
+           "routes": [r for r, ok in (("gamescope override (as Steam sends it)", via_ctl), ("gamescope property", after == v)) if ok],
+           "already_set": before == v, "note": note,
+           "steam_settings": store if store is not None else {"error": store_error}}
     return json.dumps(out, default=str)[:MAX_OUTPUT], False
 
 
