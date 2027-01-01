@@ -81,10 +81,14 @@ const steamSettings = () => (window.settingsStore && window.settingsStore.settin
 // (and newer SteamOS) it's the settings-store switch steamos_tdp_limit_enabled with the watts in
 // steamos_tdp_limit; the performance profile's tdp fields there are an older copy with a 15 W max
 // (PC session's read of Kevin's Legion, Jan 1). Only without the settings keys does the profile decide.
-const tdpUsesSettings = () => steamSettings().steamos_tdp_limit_enabled !== undefined;
+// The backend says so on the Legion (_tdp_by_settings), since after a Decky restart Steam's settings
+// can be missing for a while (PC session, Jan 1) and the profile's copy must not be used instead.
+const tdpUsesSettings = () => (typeof ARGS !== "undefined" && ARGS && ARGS._tdp_by_settings) || steamSettings().steamos_tdp_limit_enabled !== undefined;
+const tdpSettingsLoaded = () => steamSettings().steamos_tdp_limit_enabled !== undefined;
 const tdpNow = (pa) => {
   const st = steamSettings();
   if (tdpUsesSettings()) {
+    if (!tdpSettingsLoaded()) return { source: "Steam's TDP limit switch (settings)", enabled: null, watts: null, note: "Steam's performance settings aren't loaded yet; ask again in a few seconds" };
     const on = !!st.steamos_tdp_limit_enabled;
     return { source: "Steam's TDP limit switch (settings)", enabled: on, watts: on ? Number(st.steamos_tdp_limit) : null,
              saved_watts: Number(st.steamos_tdp_limit), note: on ? undefined : "the TDP limit switch is off, so the saved watts aren't applied" };
@@ -448,6 +452,8 @@ if (ARGS.perf_overlay_level != null) {
 }
 // Settings route (the Legion): write the switch and watts, then wait until Steam's settings show them.
 const settingsTdp = async (on, watts) => {
+  for (let t = 0; !tdpSettingsLoaded() && t < 4000; t += 200) await sleep(200);
+  if (!tdpSettingsLoaded()) { failed.push("tdp: Steam's performance settings aren't loaded yet (this happens for a little while after Decky restarts); try again in a few seconds"); return; }
   const want = (st) => !!st.steamos_tdp_limit_enabled === on && (watts == null || Number(st.steamos_tdp_limit) === watts);
   if (want(steamSettings())) { done.push("tdp (already set)"); return; }
   if (watts != null) await setSetting("steamos_tdp_limit", watts);
@@ -1054,9 +1060,12 @@ def _call_tool(name, args):
             return f"{type(e).__name__}: {e}", True
     if name == "set_performance" and (args.get("tdp_watts") is not None or args.get("tdp_enabled") is not None):
         try:
-            rng = deck_tools.tdp_range(deck_tools.device())
+            dev = deck_tools.device()
+            rng = deck_tools.tdp_range(dev)
             if rng:
                 args = dict(args, _tdp_range=rng)
+            if dev == "legion_go_s":
+                args = dict(args, _tdp_by_settings=True)
         except Exception:
             pass
     if name in ("tdp_plugins", "get_performance", "set_performance"):
@@ -1077,6 +1086,8 @@ def _call_tool(name, args):
                         f"it in {boss['name']}'s panel in Quick Access. FPS cap and refresh rate can still be set here."), True
         if name == "get_performance":
             try:
+                if deck_tools.device() == "legion_go_s":
+                    args = dict(args, _tdp_by_settings=True)
                 text = asyncio.run(cdp_eval(t["js"], args))
                 data = json.loads(text or "null") or {}
                 if plugins:
@@ -1117,9 +1128,39 @@ def _call_tool(name, args):
     body = args.get("code", "") if name == "steam_js" else t["js"]
     try:
         text = asyncio.run(cdp_eval(body, args))
+        if name == "set_performance" and (args.get("tdp_watts") is not None or args.get("tdp_enabled") is not None):
+            text = _with_hardware_tdp(text, args)
         return (text or "null")[:MAX_OUTPUT], False
     except Exception as e:
         return f"{type(e).__name__}: {e}", True
+
+
+def _with_hardware_tdp(text, args, wait=3.0, read=None):
+    """After a TDP change, the power limit the firmware applies (ppt_pl1_spl), which followed Steam's
+    switch within about 2 s on Kevin's Legion. Adds hardware_tdp_watts and whether it matches."""
+    read = read or deck_tools.hw_tdp
+    try:
+        data = json.loads(text or "null") or {}
+    except ValueError:
+        return text
+    if not isinstance(data, dict) or read() is None:
+        return text
+    tdp = (data.get("now") or {})
+    want = tdp.get("tdp_watts")
+    hw, t0 = None, time.time()
+    while time.time() - t0 <= wait:
+        hw = (read() or {}).get("watts")
+        if want is None or hw == want:
+            break
+        time.sleep(0.25)
+    data["hardware_tdp_watts"] = hw
+    if want is not None:
+        data["hardware_matches"] = hw == want
+        if hw != want:
+            data["hardware_note"] = f"Steam shows {want} W but the firmware still applies {hw} W after {wait:.0f} s"
+    else:
+        data["hardware_note"] = "the TDP limit switch is off, so the firmware uses the handheld's full limit"
+    return json.dumps(data)
 
 
 def set_fps_limit(t, args):

@@ -323,6 +323,23 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertIn(["setting", "steamos_tdp_limit_enabled", True], res["calls"])
         self.assertEqual(res["r"]["now"]["tdp_enabled"], True)
 
+    def test_tdp_waits_for_steam_settings_on_the_legion(self):
+        """After a Decky restart Steam's settings can be missing; don't fall back to the profile's copy."""
+        res = self.run_js("global", self.expr("set_performance", {"tdp_watts": 12, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}}))
+        self.assertIn("aren't loaded yet", res["err"])
+        self.assertNotIn("tdp", [c[0] for c in res["calls"]])
+        res = self.run_js("global", self.expr("get_performance", {"_tdp_by_settings": True}))
+        self.assertIn("aren't loaded yet", res["r"]["tdp"]["note"])
+
+    def test_hardware_check_after_change(self):
+        self.expr("get_performance", {})  # loads steam_mcp as self.sm
+        reads = iter([{"watts": 33}, {"watts": 33}, {"watts": 12}])
+        out = json.loads(self.sm._with_hardware_tdp(json.dumps({"now": {"tdp_watts": 12}}), {}, wait=2, read=lambda: next(reads, {"watts": 12})))
+        self.assertEqual((out["hardware_tdp_watts"], out["hardware_matches"]), (12, True))
+        out = json.loads(self.sm._with_hardware_tdp(json.dumps({"now": {"tdp_watts": None}}), {}, wait=0, read=lambda: {"watts": 33}))
+        self.assertIn("switch is off", out["hardware_note"])
+        self.assertEqual(self.sm._with_hardware_tdp('{"now": {}}', {}, read=lambda: None), '{"now": {}}')
+
     def test_tdp_profile_route_without_settings_keys(self):
         res = self.run_js("global", self.expr("set_performance", {"tdp_enabled": True, "_wait_ms": 300}))
         self.assertIn(["tdpon", True], res["calls"])
