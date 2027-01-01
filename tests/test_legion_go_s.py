@@ -256,7 +256,8 @@ const subs = [];
 const mode = process.argv[1];
 globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { subs.push(cb); return { unregister() {} }; } } }, Apps: {} };
 // Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
-const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr" };
+const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr", tdp_limit: 16, is_tdp_limit_enabled: false };
+globalThis.settingsStore = { settings: { steamos_tdp_limit_enabled: false, steamos_tdp_limit: 16 } };
 const takes = (first) => mode === "truefirst" ? first === true : mode !== "ignore";
 if (mode === "ignore") SteamClient.System.Perf.noop = true;
 const tell = () => { if (mode !== "silent") setTimeout(() => subs.forEach(f => f(new ArrayBuffer(8))), 20); };
@@ -266,6 +267,8 @@ const store = { msgSettingsPerApp: pa,
   SetFPSLimit: (a, b) => { calls.push(["fps", a, b]); if (takes(a)) pa.fps_limit = b; tell(); },
   SetFPSLimitEnabled: (a) => { calls.push(["on", a]); if (mode !== "ignore") pa.is_fps_limit_enabled = a; tell(); },
   SetDisplayRefreshRateManualHz: (a, b) => calls.push(["hz", a, b]),
+  SetTDPLimit: (a, v) => { calls.push(["tdp", a, v]); pa.tdp_limit = v; tell(); },
+  SetTDPLimitEnabled: (on) => { calls.push(["tdpon", on]); pa.is_tdp_limit_enabled = on; tell(); },
   SetGameSpecificProfileEnabled: (on) => { calls.push(["profile", on]); store.msgState = { ...store.msgState, active_profile_game_id: on ? "1030300" : "769" }; tell(); },
   // Route 2: a jspb-like request, sent as base64 to SteamClient.System.Perf.UpdateSettings.
   CreateSettingsUpdateRequest: () => { const d = {}; const per = {};
@@ -293,6 +296,26 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertIn(["profile", True], res["calls"])
         self.assertEqual(res["r"]["profile"]["active_profile_game_id"], "1030300")
         self.assertNotIn("(already set)", json.dumps(res["r"]))
+
+    def test_tdp_reads_from_the_game_profile(self):
+        """test9: Claude said Steam held 16 W; that was the older top-level setting, not the profile."""
+        res = self.run_js("global", self.expr("get_performance", {}))
+        self.assertEqual(res["r"]["tdp"]["enabled"], False)
+        self.assertIsNone(res["r"]["tdp"]["watts"])
+        self.assertEqual(res["r"]["tdp"]["slider_watts"], 16)
+        self.assertNotIn("tdp_limit_watts", res["r"])
+
+    def test_tdp_switch_on_for_the_game_profile(self):
+        res = self.run_js("global", self.expr("set_performance", {"per_game_profile": True, "tdp_enabled": True, "_wait_ms": 300}))
+        self.assertIn(["profile", True], res["calls"])
+        self.assertIn(["tdpon", True], res["calls"])
+        self.assertEqual(res["r"]["now"]["tdp_enabled"], True)
+        self.assertEqual(res["r"]["applied"], ["per_game_profile", "tdp_enabled"])
+
+    def test_tdp_watts_sets_and_turns_on(self):
+        res = self.run_js("global", self.expr("set_performance", {"tdp_watts": 10, "_wait_ms": 300}))
+        self.assertEqual(res["r"]["now"]["tdp_watts"], 10)
+        self.assertIn(["tdpon", True], res["calls"])
 
     def test_fps_with_decky_ui_lookup(self):
         res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 15, "_wait_ms": 300}))
