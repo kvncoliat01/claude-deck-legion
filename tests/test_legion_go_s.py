@@ -249,11 +249,12 @@ class Update(unittest.TestCase):
 
     def test_update_flow(self):
         p = self.main.Plugin()
-        rel = {"tag_name": "v9.0.0", "body": "notes", "assets": [{"name": "claude-deck.zip", "digest": "sha256:" + "0" * 64,
-               "browser_download_url": f"https://github.com/{self.main.REPO}/releases/download/v9.0.0/claude-deck.zip"}]}
-        with mock.patch.object(self.main.Plugin, "_latest_release", lambda self, api=None: rel):
+        folder = {"latest": "9.0.0", "url": self.main.UPDATES_RAW + "claude-deck-9.0.0.zip", "sha256": "0" * 64, "notes": "n"}
+        with mock.patch.object(self.main.Plugin, "_folder_update", lambda self: folder), \
+                mock.patch.object(self.main.Plugin, "_release_update", mock.Mock(side_effect=RuntimeError("404"))):
             u = asyncio.run(p.check_update())
         self.assertTrue(u["update"])
+        self.assertEqual(u["latest"], "9.0.0")
         with mock.patch.object(self.main, "_fetch_update", lambda url: ("/tmp/x.zip", "1" * 64)):
             r = asyncio.run(p.download_update())
         self.assertIn("checksum", r["error"])  # a mismatched download is never offered to Decky
@@ -263,6 +264,26 @@ class Update(unittest.TestCase):
         self.assertEqual(r["path"], "file:///tmp/x.zip")
         p.update_offer["url"] = "https://example.com/evil.zip"
         self.assertIn("error", asyncio.run(p.download_update()))
+
+    def test_newest_of_folder_and_release(self):
+        p = self.main.Plugin()
+        folder = {"latest": "1.0.1", "url": "f", "sha256": None, "notes": ""}
+        rel = {"latest": "1.2.0", "url": "r", "sha256": None, "notes": ""}
+        with mock.patch.object(self.main.Plugin, "_folder_update", lambda self: folder), \
+                mock.patch.object(self.main.Plugin, "_release_update", lambda self: rel):
+            self.assertEqual(asyncio.run(p.check_update())["latest"], "1.2.0")
+
+    def test_up_to_date(self):
+        p = self.main.Plugin()
+        cur = p._plugin_version()
+        with mock.patch.object(self.main.Plugin, "_folder_update", lambda self: {"latest": cur, "url": "f", "sha256": None, "notes": ""}), \
+                mock.patch.object(self.main.Plugin, "_release_update", mock.Mock(side_effect=RuntimeError("404"))):
+            self.assertFalse(asyncio.run(p.check_update())["update"])
+
+    def test_zip_name_rule(self):
+        self.assertTrue(self.main.UPDATE_ZIP_RE.match("claude-deck-1.0.1.zip"))
+        self.assertFalse(self.main.UPDATE_ZIP_RE.match("updates/claude-deck-1.0.1.zip"))
+        self.assertFalse(self.main.UPDATE_ZIP_RE.match("../x.zip"))
 
 
 class CodeDropPage(Update):

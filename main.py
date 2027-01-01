@@ -29,13 +29,17 @@ VOICES = ("off", "voice", "always")
 MICS = ("auto", "builtin")
 # Hold-to-talk and dictation chords: presets like "l4r4", "off", or recorded "m:<low>:<high>" masks.
 GAMES_DIR = os.path.join(HOME, ".local/share/claude-deck/games")  # per-game notes Claude keeps
-# This fork (Legion Go S support) checks its own public releases for updates. The voice setup can
-# still fall back to the original project's release for the prebuilt whisper-cli.
+# This fork (Legion Go S support) checks its own public repo for updates: updates/latest.json
+# ({"version", "zip", "sha256", "notes"}) next to the zip, and GitHub releases if any are made.
+# No token: the repo is public. The voice setup can still fall back to the original project's
+# release for the prebuilt whisper-cli.
 REPO = "kvncoliat01/claude-deck-legion"
 UPSTREAM_REPO = "RyanWReid/claude-deck"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 UPSTREAM_RELEASES_API = f"https://api.github.com/repos/{UPSTREAM_REPO}/releases/latest"
 UPDATE_ASSET = "claude-deck.zip"
+UPDATES_RAW = f"https://raw.githubusercontent.com/{REPO}/master/updates/"
+UPDATE_ZIP_RE = re.compile(r"^claude-deck-\d+(\.\d+){1,3}\.zip$")
 UPDATE_DIR = os.path.join(HOME, ".cache/claude-deck/update")
 VOICE_FILES = {  # what setup_voice downloads into ~/.local/share/claude-deck
     "piper": "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
@@ -936,22 +940,46 @@ class Plugin:
         with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
             return json.load(r)
 
-    async def check_update(self):
-        """The newest release of this fork if it's newer than what's installed. Public repo, no token."""
-        try:
-            rel = await asyncio.to_thread(self._latest_release)
-        except Exception as e:
-            return {"error": _update_error(e)}
-        latest = (rel.get("tag_name") or "").lstrip("v")
-        current = self._plugin_version() or "0"
+    def _folder_update(self):
+        """updates/latest.json in this fork's repo -> {latest, url, sha256, notes}."""
+        import urllib.request
+        req = urllib.request.Request(UPDATES_RAW + "latest.json", headers={"User-Agent": "claude-deck",
+                                                                           "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
+            info = json.loads(r.read(65536))
+        name = str(info.get("zip", ""))
+        if not UPDATE_ZIP_RE.match(name):
+            raise RuntimeError(f"latest.json names \"{name}\"; it should be a bare file name like claude-deck-1.0.1.zip")
+        sha = str(info.get("sha256") or "").lower()
+        return {"latest": str(info.get("version", "")).lstrip("v"), "url": UPDATES_RAW + name,
+                "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else None, "notes": str(info.get("notes", ""))}
+
+    def _release_update(self):
+        rel = self._latest_release()
         asset = next((a for a in rel.get("assets", []) if a.get("name") == UPDATE_ASSET), None)
-        newer = bool(asset) and _version_tuple(latest) > _version_tuple(current)
-        digest = (asset or {}).get("digest") or ""
-        self.update_offer = {"latest": latest, "url": asset["browser_download_url"],
-                             "sha256": digest[7:] if digest.startswith("sha256:") else None} if newer else None
-        return {"current": current, "latest": latest, "update": newer,
-                "url": asset["browser_download_url"] if asset else None, "notes": (rel.get("body") or "")[:600],
-                "checked": time.time()}
+        if not asset:
+            raise RuntimeError("the latest release has no claude-deck.zip")
+        digest = asset.get("digest") or ""
+        return {"latest": (rel.get("tag_name") or "").lstrip("v"), "url": asset["browser_download_url"],
+                "sha256": digest[7:] if digest.startswith("sha256:") else None, "notes": rel.get("body") or ""}
+
+    async def check_update(self):
+        """The newest version of this fork (updates folder or GitHub release), if it's newer than
+        what's installed. Public repo, no token."""
+        found, errors = [], []
+        for get in (self._folder_update, self._release_update):
+            try:
+                found.append(await asyncio.to_thread(get))
+            except Exception as e:
+                errors.append(e)
+        current = self._plugin_version() or "0"
+        if not found:
+            return {"current": current, "error": _update_error(errors[0])}
+        best = max(found, key=lambda u: _version_tuple(u["latest"]))
+        newer = _version_tuple(best["latest"]) > _version_tuple(current)
+        self.update_offer = best if newer else None
+        return {"current": current, "latest": best["latest"], "update": newer, "url": best["url"],
+                "notes": best["notes"][:600], "checked": time.time()}
 
     async def download_update(self):
         """Download the release found by check_update and check it, then hand Decky a local file.
@@ -960,7 +988,7 @@ class Plugin:
         if not offer:
             return {"error": "No update to install. Check for updates first."}
         url = offer["url"]
-        if not url.startswith(f"https://github.com/{REPO}/releases/download/"):
+        if not (url.startswith(f"https://github.com/{REPO}/releases/download/") or url.startswith(UPDATES_RAW)):
             return {"error": "The update's download address isn't this plugin's GitHub release."}
         try:
             path, digest = await asyncio.to_thread(_fetch_update, url)

@@ -6,7 +6,7 @@ import { Icon } from "./icons";
 import { qrDataUrl } from "./signin";
 import { v } from "./theme";
 
-/** First-run checklist (Claude Code, sign-in, voice) and in-place updates from GitHub releases. */
+/** First-run checklist (Claude Code, sign-in, voice) and in-place updates from this fork's updates folder (or GitHub releases). */
 
 export interface SetupStatus {
   claude: boolean;
@@ -301,7 +301,7 @@ export function SetupCard() {
 /** "Update to vX" row for Settings, when GitHub has a newer release. */
 const downloadUpdate = callable<[], { path?: string; sha256?: string; version?: string; error?: string }>("download_update");
 
-/** Settings > Check for updates: looks at this fork's GitHub releases, and installs a newer
+/** Settings > Check for updates: looks at this fork's updates folder and GitHub releases, and installs a newer
  *  version only after the user confirms in Decky's own "Update Claude?" prompt. */
 export function UpdateRow() {
   useSetup();

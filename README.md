@@ -46,8 +46,9 @@
   headset's mic only while you hold the button, then switches the headphones straight back to
   normal (A2DP) sound. Without a headset, or if the switch fails, it uses the built-in mic.
   *Mic in use* shows which one it will pick.
-- **Check for updates** in the plugin's panel (Settings), reading this fork's public GitHub
-  releases. An update installs only after you confirm Decky's *Update Claude?* prompt.
+- **Check for updates** in the plugin's panel (Settings), reading this fork's public
+  [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates) (and GitHub
+  releases, if any). An update installs only after you confirm Decky's *Update Claude?* prompt.
 - **Chats named after the game.** A game's chat is called by the game's name (for example
   *Path of Exile 2*, then *Path of Exile 2 (2)*), like one channel per game. Chats outside a game
   keep their first question as the title.
@@ -219,7 +220,9 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
 
 **Then**
 
-1. Download **`claude-deck.zip`** from the [latest release](../../releases/latest).
+1. Download **[`claude-deck.zip`](https://raw.githubusercontent.com/kvncoliat01/claude-deck-legion/master/updates/claude-deck.zip)**
+   (always the newest version; every version is in the
+   [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates)).
 2. Decky › ⚙ Settings › **Developer** › **Install Plugin from ZIP** (or paste the zip's URL into
    *Install Plugin from URL*).
 3. Open Quick Access › **Claude**. A **Finish setting up** card walks you through the rest, without
@@ -231,7 +234,8 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
 After the first install, updates come from the plugin itself: Settings › **Check for updates**, then
 confirm Decky's prompt. No zip or Developer mode needed again.
 
-> The official Decky store doesn't list AI plugins, so releases live here on GitHub.
+> The official Decky store doesn't list AI plugins, so downloads live here on GitHub, in the
+> [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates).
 
 <details>
 <summary><b>Prefer the terminal?</b></summary>
