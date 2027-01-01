@@ -256,13 +256,21 @@ globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { 
 // Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
 const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr" };
 const takes = (first) => mode === "truefirst" ? first === true : mode !== "ignore";
+if (mode === "ignore") SteamClient.System.Perf.noop = true;
 const tell = () => { if (mode !== "silent") setTimeout(() => subs.forEach(f => f(new ArrayBuffer(8))), 20); };
 const store = { msgSettingsPerApp: pa,
   msgLimits: { fps_limit_options: [15, 30, 60, 0], is_manual_display_refresh_rate_available: false, display_refresh_manual_hz_min: 0, display_refresh_manual_hz_max: 0, tdp_limit_min: 3, tdp_limit_max: 15 },
   msgState: { current_game_id: "1030300", active_profile_game_id: "769" },
   SetFPSLimit: (a, b) => { calls.push(["fps", a, b]); if (takes(a)) pa.fps_limit = b; tell(); },
   SetFPSLimitEnabled: (a) => { calls.push(["on", a]); if (mode !== "ignore") pa.is_fps_limit_enabled = a; tell(); },
-  SetDisplayRefreshRateManualHz: (a, b) => calls.push(["hz", a, b]) };
+  SetDisplayRefreshRateManualHz: (a, b) => calls.push(["hz", a, b]),
+  // Route 2: a jspb-like request, sent as base64 to SteamClient.System.Perf.UpdateSettings.
+  CreateSettingsUpdateRequest: () => { const d = {}; const per = {};
+    ["fps_limit", "is_fps_limit_enabled", "tdp_limit", "is_tdp_limit_enabled"].forEach(k => per["set_" + k] = (v) => { d[k] = v; });
+    return { settings_delta: () => ({ per_app: () => per }), serializeBase64: () => Buffer.from(JSON.stringify(d)).toString("base64") }; } };
+SteamClient.System.Perf.UpdateSettings = (b64) => { const d = JSON.parse(Buffer.from(b64, "base64").toString());
+  calls.push(["update", d]); if (mode !== "nosend" && mode !== "ignore") { Object.assign(pa, d); tell(); } };
+if (mode === "setterdead" || mode === "nosend") { store.SetFPSLimit = (a, b) => calls.push(["fps", a, b]); store.SetFPSLimitEnabled = (a) => calls.push(["on", a]); }
 if (mode !== "dfl" && mode !== "none") window.SystemPerfStore = store;
 if (mode === "dfl") window.DFL = { findModuleExport: (t) => [{}, function f() {}, store].find(e => { try { return t(e); } catch { return false; } }) };
 eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify({ r: JSON.parse(r), calls })), e => console.log(JSON.stringify({ err: e.message, calls })));
@@ -280,10 +288,17 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 15, "_wait_ms": 300}))
         self.assertEqual(res["r"]["applied"], ["fps_limit"])
 
-    def test_fps_retries_other_form(self):
-        res = self.run_js("truefirst", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 300}))
+    def test_fps_falls_back_to_settings_update(self):
+        # Kevin's ask: if the Quick Access setter doesn't stick, quietly try Steam's settings update.
+        res = self.run_js("setterdead", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 300}))
         self.assertEqual(res["r"]["now"]["fps_limit"], 30)
-        self.assertIn(["fps", True, 30], res["calls"])
+        self.assertEqual(res["r"]["routes"]["fps_limit"], "settings update")
+        self.assertIn(["update", {"fps_limit": 30, "is_fps_limit_enabled": True}], res["calls"])
+
+    def test_both_routes_fail(self):
+        res = self.run_js("nosend", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 150}))
+        self.assertIn("Steam still shows a 50 FPS cap", res["err"])
+        self.assertTrue(any(c[0] == "update" for c in res["calls"]))
 
     def test_fps_that_never_takes_is_an_error(self):
         # v1.0.8 on the Legion: "changed" while the game still showed 50.

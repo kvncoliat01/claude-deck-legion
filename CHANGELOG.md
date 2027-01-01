@@ -8,6 +8,7 @@ Built from a Performance check report from a Legion Go S (VRR on, default profil
 - An FPS cap, refresh rate or TDP change only counts once Steam itself sends a state update after the change that shows the new value. If only Steam's local copy changed, Claude says Steam didn't confirm applying it.
 - With variable refresh rate (VRR) on, any FPS cap from 10 up is allowed, as on the Quick Access slider (it was limited to 15, 30 and 60).
 - On handhelds where Steam reports manual refresh rate as unavailable (the Legion Go S), Claude says so up front instead of trying.
+- Automatic fallback for the FPS cap and TDP: Claude first uses the same setter as the Quick Access slider. If Steam doesn't confirm the new value, it quietly sends Steam a settings update directly (SteamClient.System.Perf.UpdateSettings) and tries again. It only reports a failure when both routes fail, and then says what Steam still shows. The result says which route worked.
 - A value that's already set is reported as already set, with nothing sent.
 - The result names the running game and the profile Steam uses (default or per-game).
 

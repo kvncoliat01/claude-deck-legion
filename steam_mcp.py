@@ -320,13 +320,45 @@ const until = async (check, since, ms = ARGS._wait_ms || 3000) => {
   }
   return false;
 };
+// Route 2, the fallback: build a settings update the way the Quick Access slider's request looks
+// (the store's CreateSettingsUpdateRequest, per-app fields in settings_delta) and send it straight to
+// Steam with SteamClient.System.Perf.UpdateSettings.
+const sendUpdate = (delta) => {
+  if (!has("CreateSettingsUpdateRequest")) throw new Error("no CreateSettingsUpdateRequest");
+  if (!(SteamClient.System.Perf && typeof SteamClient.System.Perf.UpdateSettings === "function")) throw new Error("no UpdateSettings");
+  const req = p.CreateSettingsUpdateRequest();
+  let msg = null;
+  try {
+    const d = typeof req.settings_delta === "function" ? req.settings_delta() : null;
+    const pa = d && typeof d.per_app === "function" ? d.per_app() : null;
+    if (pa && Object.keys(delta).every(k => typeof pa["set_" + k] === "function")) {
+      for (const [k, v] of Object.entries(delta)) pa["set_" + k](v);
+      msg = req;
+    }
+  } catch { msg = null; }
+  if (!msg) {
+    const C = req && req.constructor;
+    if (C && typeof C.fromObject === "function") {
+      const o = typeof req.toObject === "function" ? req.toObject() : {};
+      const sd = o.settings_delta || {};
+      o.settings_delta = { ...sd, per_app: { ...(sd.per_app || {}), ...delta } };
+      msg = C.fromObject(o);
+    }
+  }
+  if (!msg) throw new Error("couldn't build Steam's settings update");
+  const b64 = typeof msg.serializeBase64 === "function" ? msg.serializeBase64()
+    : btoa(String.fromCharCode(...msg.serializeBinary()));
+  SteamClient.System.Perf.UpdateSettings(b64);
+};
+const routes = {};
+const R = (route, run) => Object.assign(run, { route });
 const apply = async (what, variants, check, describe) => {
   if (check(perApp())) { done.push(what + " (already set)"); return true; }
   let unconfirmed = false;
   for (const run of variants) {
     const since = notices;
     try { await run(); } catch (e) { continue; }
-    if (await until(check, since)) { done.push(what); return true; }
+    if (await until(check, since)) { done.push(what); if (run.route) routes[what] = run.route; return true; }
     if (check(perApp())) unconfirmed = true;
   }
   const now = perApp();
@@ -363,13 +395,14 @@ if (ARGS.fps_limit != null) {
       throw new Error(`${v} FPS isn't a cap Steam offers${hz ? ` at ${hz} Hz` : ""}. It offers ${opts.filter(n => n > 0).join(", ")} FPS; pick one of those, or change the refresh rate first.`);
     }
     await apply("fps_limit", [
-      () => { p.SetFPSLimit(false, v); p.SetFPSLimitEnabled(true); },
-      () => { p.SetFPSLimit(true, v); p.SetFPSLimitEnabled(true); },
-      () => { p.SetFPSLimit(v); p.SetFPSLimitEnabled(true); },
+      R("quick access setter", () => { p.SetFPSLimit(false, v); p.SetFPSLimitEnabled(true); }),
+      R("settings update", () => sendUpdate({ fps_limit: v, is_fps_limit_enabled: true })),
+      R("quick access setter (other form)", () => { p.SetFPSLimit(true, v); p.SetFPSLimitEnabled(true); }),
     ], s => !!s.is_fps_limit_enabled && Number(s.fps_limit) === v,
       s => s.is_fps_limit_enabled ? `a ${s.fps_limit} FPS cap` : "no FPS cap");
   } else {
-    await apply("fps_limit", [() => p.SetFPSLimitEnabled(false), () => p.SetFPSLimitEnabled(false, false)],
+    await apply("fps_limit", [R("quick access setter", () => p.SetFPSLimitEnabled(false)),
+                              R("settings update", () => sendUpdate({ is_fps_limit_enabled: false }))],
       s => !s.is_fps_limit_enabled, s => `a ${s.fps_limit} FPS cap`);
   }
 }
@@ -383,11 +416,12 @@ if (ARGS.tdp_watts != null) {
   if (has("SetTDPLimitEnabled") && has("SetTDPLimit")) {
     // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
     if (v > 0) await apply("tdp", [
-      () => { p.SetTDPLimit(false, v); p.SetTDPLimitEnabled(true); },
-      () => { p.SetTDPLimit(true, v); p.SetTDPLimitEnabled(true); },
-      () => { p.SetTDPLimit(v); p.SetTDPLimitEnabled(true); },
+      R("quick access setter", () => { p.SetTDPLimit(false, v); p.SetTDPLimitEnabled(true); }),
+      R("settings update", () => sendUpdate({ tdp_limit: v, is_tdp_limit_enabled: true })),
+      R("quick access setter (other form)", () => { p.SetTDPLimit(true, v); p.SetTDPLimitEnabled(true); }),
     ], s => !!s.is_tdp_limit_enabled && Number(s.tdp_limit) === v, s => s.is_tdp_limit_enabled ? `a ${s.tdp_limit} W TDP limit` : "no TDP limit");
-    else await apply("tdp", [() => p.SetTDPLimitEnabled(false)], s => !s.is_tdp_limit_enabled, s => `a ${s.tdp_limit} W TDP limit`);
+    else await apply("tdp", [R("quick access setter", () => p.SetTDPLimitEnabled(false)),
+                             R("settings update", () => sendUpdate({ is_tdp_limit_enabled: false }))], s => !s.is_tdp_limit_enabled, s => `a ${s.tdp_limit} W TDP limit`);
   } else {
     if (v > 0) { await setSetting("steamos_tdp_limit_enabled", true); await setSetting("steamos_tdp_limit", v); }
     else await setSetting("steamos_tdp_limit_enabled", false);
@@ -406,7 +440,7 @@ if (failed.length) {
 }
 return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enabled ? pa.fps_limit : 0, refresh_hz: pa.display_refresh_manual_hz,
          tdp_watts: pa.is_tdp_limit_enabled ? pa.tdp_limit : null, per_game_profile: pa.is_game_perf_profile_enabled },
-         confirmed_by_steam: canConfirm, steam_updates_seen: notices,
+         routes, confirmed_by_steam: canConfirm, steam_updates_seen: notices,
          profile: { current_game_id: stateMsg.current_game_id ?? fresh()?.nCurrentGameID, active_profile_game_id: stateMsg.active_profile_game_id ?? fresh()?.nActiveProfileGameID },
          vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
