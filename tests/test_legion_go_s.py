@@ -577,6 +577,51 @@ class TeachSliderEverywhere(unittest.TestCase):
         self.assertTrue(d["unwrapped"])
 
 
+class ChangeLogAndReport(unittest.TestCase):
+    """v1.0.16: every performance change is logged, and Send report gathers it for Kevin to paste."""
+
+    def tmp(self):
+        d = tempfile.mkdtemp()
+        return mock.patch.multiple(dt, CHANGES_FILE=os.path.join(d, "c.jsonl"), REPORT_FILE=os.path.join(d, "r.json"),
+                                   PERF_CHECK_FILE=os.path.join(d, "p.json"), FPS_SLIDER_FILE=os.path.join(d, "s.json"),
+                                   TEACH_LOG_FILE=os.path.join(d, "t.json"))
+
+    def test_set_performance_is_logged(self):
+        sys.modules.setdefault("aiohttp", types.ModuleType("aiohttp"))
+        sm = importlib.import_module("steam_mcp")
+        with self.tmp(), mock.patch.object(sm, "_call_tool", lambda n, a: ('{"fps_limit": 90, "gamescope_fps_limit": 90, "quick_access_slider": "not learned yet"}', False)):
+            sm.call_tool("set_performance", {"fps_limit": 90})
+            sm.call_tool("get_performance", {})
+            with open(dt.CHANGES_FILE) as f:
+                lines = [json.loads(l) for l in f.read().splitlines()]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["asked"], {"fps_limit": 90})
+        self.assertEqual(lines[0]["result"]["gamescope_fps_limit"], 90)
+        self.assertTrue(lines[0]["ok"])
+
+    def test_log_keeps_newest(self):
+        with self.tmp(), mock.patch.object(dt, "KEEP_CHANGES", 3):
+            for i in range(5):
+                dt.log_perf_change({"n": i})
+            with open(dt.CHANGES_FILE) as f:
+                self.assertEqual([json.loads(l)["n"] for l in f.read().splitlines()], [2, 3, 4])
+
+    def test_report_leaves_out_secrets(self):
+        with self.tmp():
+            dt.log_perf_change({"asked": {"fps_limit": 90}, "result": "mail kvn@example.com " + "sk-" + "ant-abc123 id 76561198000000000"})
+            with open(dt.PERF_CHECK_FILE, "w") as f:
+                json.dump({"contexts": [{"tab": "SP", "access_token": "xyz", "store": {"fps_limit": 55}}]}, f)
+            r = dt.build_report("1.0.16")
+            text = json.dumps(r)
+            self.assertTrue(os.path.exists(dt.REPORT_FILE))
+        self.assertNotIn("example.com", text)
+        self.assertNotIn("ant-abc123", text)
+        self.assertNotIn("76561198000000000", text)
+        self.assertNotIn("xyz", text)
+        self.assertIn('"fps_limit": 55', text)
+        self.assertEqual(r["version"], "1.0.16")
+
+
 class MicBadgeEvents(unittest.TestCase):
     """v1.0.13: the mic badge shows "Ready" the moment the combo is pressed, then "Listening"."""
 

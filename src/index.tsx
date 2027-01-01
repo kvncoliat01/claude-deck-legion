@@ -543,6 +543,51 @@ async function continueOnPhone() {
   showPhoneQr(r.url);
 }
 
+const buildReportCall = callable<[], { text?: string; path?: string; changes?: number; error?: string }>("build_report");
+
+/** Settings > Send report (v1.0.16): the performance change log, a fresh performance check and the
+ *  FPS slider teaching in one report to copy and paste. Nothing is uploaded; tokens and personal
+ *  details are left out. */
+async function sendReport() {
+  toaster.toast({ title: "Building the report", body: "Running a performance check first. This takes a few seconds." });
+  const r = await buildReportCall();
+  if (!r.text) {
+    toaster.toast({ title: "Couldn't build the report", body: r.error ?? "Try again." });
+    return;
+  }
+  const text = r.text;
+  const Body = () => {
+    const [copied, setCopied] = useState(false);
+    return (
+      <div className="cd-root" style={{ ...(themeVars(themeById(theme)) as CSSProperties), display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div style={{ fontFamily: v("display"), fontSize: "22px", fontWeight: 500 }}>Claude Deck report</div>
+        <div style={{ fontSize: "13px", color: v("dim"), lineHeight: 1.5 }}>
+          {r.changes ?? 0} recent performance changes, a fresh performance check and the FPS slider teaching. Nothing was
+          uploaded, and tokens and personal details are left out. Copy it and paste it where you want it. Saved to {r.path}.
+        </div>
+        <pre style={{ fontFamily: v("mono"), fontSize: "11px", color: v("body"), background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", maxHeight: "260px", overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>
+          {text.length > 6000 ? text.slice(0, 6000) + "\n…" : text}
+        </pre>
+        <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px" }}>
+          <DialogButton className="cd-btn" style={primaryBtn} onClick={() => navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}>
+            <Icon name="check" size={16} />
+            {copied ? "Copied" : "Copy report"}
+          </DialogButton>
+          <DialogButton className="cd-btn" style={ghostBtn} onClick={() => modal.Close()}>
+            <Icon name="x" size={16} />
+            Close
+          </DialogButton>
+        </Focusable>
+      </div>
+    );
+  };
+  const modal = showModal(
+    <ModalRoot onCancel={() => modal.Close()} onEscKeypress={() => modal.Close()}>
+      <Body />
+    </ModalRoot>,
+  );
+}
+
 function showPhoneQr(url: string) {
   const qr = qrDataUrl(url);
   const modal = showModal(
@@ -2185,6 +2230,10 @@ function Panel() {
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={teachFpsSlider}>
               <Icon name="gauge" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>Teach the FPS slider</span>
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={sendReport}>
+              <Icon name="gauge" size={16} />
+              <span style={{ flex: 1, textAlign: "left" }}>Send report</span>
             </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />

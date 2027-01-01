@@ -120,6 +120,8 @@ have to open the Quick Access menu. Nothing happens unless you press Allow.
 shown. After that, an FPS cap Claude sets also shows on the slider.
 
 **Performance check.** If a performance setting doesn't stick, tap Performance check in Settings.
+
+**Send report.** Every performance change Claude makes is logged: what was asked, what it tried, and what Steam and gamescope read back. Tap Send report in Settings to put the log, a fresh performance check and the FPS slider teaching into one report you can copy and paste. Nothing is uploaded, and tokens and personal details are left out.
 Claude shows what Steam reports for the running game's profile and saves it to
 `~/.local/share/claude-deck/perf-check.json`, so the problem can be looked into.
 

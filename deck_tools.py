@@ -310,6 +310,88 @@ def fps_slider_plan(fps):
     return plan if any(plan.get(k) for k in ("call", "b64", "field")) else None
 
 
+CHANGES_FILE = os.path.join(HOME, ".local/share/claude-deck/perf-changes.jsonl")
+REPORT_FILE = os.path.join(HOME, ".local/share/claude-deck/report.json")
+PERF_CHECK_FILE = os.path.join(HOME, ".local/share/claude-deck/perf-check.json")
+KEEP_CHANGES = 200
+
+
+def log_perf_change(entry):
+    """Append one performance change to the change log, keeping the newest KEEP_CHANGES."""
+    import json
+    os.makedirs(os.path.dirname(CHANGES_FILE), exist_ok=True)
+    try:
+        with open(CHANGES_FILE) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    lines.append(json.dumps(entry, default=str))
+    with open(CHANGES_FILE, "w") as f:
+        f.write("\n".join(lines[-KEEP_CHANGES:]) + "\n")
+
+
+_SECRET_KEY = re.compile(r"token|secret|password|passwd|cookie|auth|session|api.?key|credential|email|account_?name|persona", re.I)
+_SECRET_TEXT = [
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
+    (re.compile(r"(sk-an[t]|gh[p]_|github_pa[t]_|gh[o]_|xox[abp]-)[\w-]+"), "[token]"),
+    (re.compile(r"\b7656119\d{10}\b"), "[steam id]"),
+    (re.compile(r"(?i)bearer\s+[\w.-]+"), "[token]"),
+]
+
+
+def scrub(x, key=""):
+    """Drop tokens and personal details from anything going into a report."""
+    if key and _SECRET_KEY.search(str(key)):
+        return "[removed]"
+    if isinstance(x, dict):
+        return {k: scrub(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [scrub(v) for v in x]
+    if isinstance(x, str):
+        for r, rep in _SECRET_TEXT:
+            x = r.sub(rep, x)
+        return x
+    return x
+
+
+def build_report(version="", limit=30):
+    """Settings > Send report: recent performance changes, the latest performance check, the FPS
+    slider teaching. Nothing is uploaded; the user copies it. Saved to REPORT_FILE too."""
+    import json
+    def load(path):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    changes = []
+    try:
+        with open(CHANGES_FILE) as f:
+            for line in f.read().splitlines()[-limit:]:
+                try:
+                    changes.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    teach = load(TEACH_LOG_FILE)
+    if teach:
+        teach = {"tabs": teach.get("tabs"), "gamescope": teach.get("gamescope"),
+                 "pages": [{"page": p.get("page"), "calls": (p.get("calls") or [])[-15:], "changes": p.get("changes"),
+                            "was": p.get("was"), "settings_updates": len(p.get("msgs") or []), "notices": p.get("notices"),
+                            "hooked": p.get("hooked")} for p in teach.get("pages") or []]}
+    slider = load(FPS_SLIDER_FILE)
+    if slider:
+        slider = {k: slider.get(k) for k in ("learned_with", "time", "page", "call", "enable", "field", "path", "kind") if k in slider}
+    report = scrub({"report": "Claude Deck", "version": version, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "device": device_name(), "changes": changes, "fps_slider": slider or "not learned",
+                    "last_teach": teach, "perf_check": load(PERF_CHECK_FILE)})
+    os.makedirs(os.path.dirname(REPORT_FILE), exist_ok=True)
+    with open(REPORT_FILE, "w") as f:
+        json.dump(report, f, indent=1, default=str)
+    return report
+
+
 def fps_slider_message(fps):
     """The learned slider update with `fps` in place of the learned number (base64), or None."""
     import base64, json

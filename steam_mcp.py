@@ -897,6 +897,25 @@ def _running_appid():
 
 
 def call_tool(name, args):
+    """Every performance change is logged (what was asked, the routes tried, what Steam and gamescope
+    read back, the result) so Settings > Send report can show what happened (v1.0.16)."""
+    if name != "set_performance":
+        return _call_tool(name, args)
+    t0 = time.time()
+    text, is_error = _call_tool(name, args)
+    try:
+        try:
+            result = json.loads(text)
+        except (ValueError, TypeError):
+            result = str(text)[:2000]
+        deck_tools.log_perf_change({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "asked": args,
+                                    "ok": not is_error, "seconds": round(time.time() - t0, 1), "result": result})
+    except Exception:
+        pass
+    return text, is_error
+
+
+def _call_tool(name, args):
     t = TOOLS.get(name)
     if not t:
         return f"Unknown tool {name}", True
@@ -1078,7 +1097,9 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[1] == "--teach-slider":
+    if len(sys.argv) > 1 and sys.argv[1] == "--perf-check":
+        print(json.dumps(asyncio.run(perf_check()), default=str)[:200])
+    elif len(sys.argv) > 2 and sys.argv[1] == "--teach-slider":
         print(json.dumps(asyncio.run(teach_slider(int(sys.argv[2]))), default=str))
     else:
         main()

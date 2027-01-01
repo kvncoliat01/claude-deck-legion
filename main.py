@@ -659,6 +659,29 @@ class Plugin:
         except Exception as e:
             return {"error": str(e)}
 
+    async def build_report(self):
+        """Settings > Send report: run a fresh performance check (read-only), then gather it with the
+        performance change log into one report for the user to copy. Nothing is uploaded."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "/usr/bin/python3", STEAM_MCP, "--perf-check", cwd=decky.DECKY_PLUGIN_DIR,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=deck_tools.clean_env())
+            await asyncio.wait_for(proc.communicate(), 60)
+        except Exception as e:
+            decky.logger.info("report: perf check failed: %s", e)
+        try:
+            version = ""
+            try:
+                with open(os.path.join(decky.DECKY_PLUGIN_DIR, "package.json")) as f:
+                    version = json.load(f).get("version", "")
+            except (OSError, ValueError):
+                pass
+            report = deck_tools.build_report(version)
+            return {"text": json.dumps(report, indent=1, default=str), "path": deck_tools.REPORT_FILE,
+                    "changes": len(report.get("changes") or [])}
+        except Exception as e:
+            return {"error": str(e)}
+
     async def teach_fps_slider(self, target=43):
         """Settings > Teach the FPS slider (v1.0.16): watch every Steam page for 30 seconds while the
         user moves the Quick Access frame-limit slider, then save what the slider changed."""
@@ -670,7 +693,14 @@ class Plugin:
             if proc.returncode != 0:
                 lines = (err or b"").decode(errors="replace").strip().splitlines()
                 raise RuntimeError(lines[-1] if lines else "the watcher stopped")
-            found = deck_tools.learn_fps_slider_obs(json.loads(out.decode()), int(target))
+            try:
+                found = deck_tools.learn_fps_slider_obs(json.loads(out.decode()), int(target))
+            except Exception as e:
+                deck_tools.log_perf_change({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "asked": "teach the FPS slider",
+                                            "ok": False, "result": str(e)})
+                raise
+            deck_tools.log_perf_change({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "asked": "teach the FPS slider",
+                                        "ok": True, "result": {k: found.get(k) for k in ("learned_with", "page", "call", "field", "path")}})
             return {"ok": True, "value": found["learned_with"],
                     "routes": [k for k in ("call", "template", "field") if k in found]}
         except Exception as e:
