@@ -109,6 +109,10 @@ Claude has real tools on your Legion Go S, not just a chat window:
 | "Sign me in to Heroic" | Show a QR code and code right in the chat; passwords go to a private file Claude never reads |
 | "What should I play tonight?" | Look through your library and playtime, and pick something |
 
+**Performance changes ask first.** Changing the TDP, FPS cap or refresh rate always shows an approval
+card (outside Full trust). If a TDP plugin like SimpleDeckyTDP or PowerTools is installed, Claude reads
+what it has set for the game and tells you, and leaves it alone: you change it in that plugin's panel.
+
 Claude knows it's on a Legion Go S: the 8-inch 1920x1200 screen (up to 120 Hz), its TDP range and its
 buttons. Steam Deck compatibility ratings are only a rough guide for the Go S, and Claude treats them
 that way. Every message quietly includes the running game, battery and performance settings, so

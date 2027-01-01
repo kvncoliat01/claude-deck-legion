@@ -3,6 +3,10 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.6
+- Changing the TDP, FPS cap or refresh rate always asks you first with an approval card (Full trust aside), also from the low-battery offer.
+- If a TDP plugin like SimpleDeckyTDP or PowerTools is installed, Claude reads what it has set for the game, tells you, and doesn't override it. Changes go through that plugin's own panel. With no TDP plugin installed, nothing else changes.
+
 ## v1.0.5
 - Signing out clears the Session and Week usage, your account info and the phone link. They stay gone after you reopen the panel.
 - While signed out, the panel shows only the sign-in card, Theme, Show controller input and Check for updates. Everything else comes back after you sign in.

@@ -209,6 +209,13 @@ return { perf_api_available: !!SteamClient.System.Perf, current_game_id: p?.nCur
          tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
     },
+    "tdp_plugins": {
+        "description": "List installed Decky plugins that control TDP (SimpleDeckyTDP, PowerTools and similar) and "
+                       "what they set for a game (default: the running game). When one is in charge, Steam's own TDP "
+                       "setting doesn't decide the limit: tell the user what the plugin has set and don't override it.",
+        "schema": {"appid": {"type": "integer", "description": "Game appid; omit for the running game"}},
+        "js": "",
+    },
     "set_performance": {
         "description": "Change Game Mode performance settings. Omit a field to leave it unchanged. "
                        "fps_limit/refresh_hz apply to the current game's profile (or global profile).",
@@ -392,6 +399,14 @@ def restore_backup(file):
     return {"restored": file, "files": len(members), "previous_saved_to": safety and safety["file"]}
 
 
+def _running_appid():
+    try:
+        apps = json.loads(asyncio.run(cdp_eval(TOOLS["running_games"]["js"], {})) or "[]")
+        return apps[0]["appid"] if apps else None
+    except Exception:
+        return None
+
+
 def call_tool(name, args):
     t = TOOLS.get(name)
     if not t:
@@ -409,6 +424,30 @@ def call_tool(name, args):
             return json.dumps({"path": asyncio.run(take_screenshot())}), False
         except Exception as e:
             return f"{type(e).__name__}: {e}", True
+    if name in ("tdp_plugins", "get_performance", "set_performance"):
+        try:
+            appid = args.get("appid") or _running_appid()
+            plugins = deck_tools.tdp_plugins(appid)
+        except Exception:
+            appid, plugins = None, []
+        if name == "tdp_plugins":
+            return json.dumps({"appid": appid, "plugins": plugins,
+                               "in_charge": deck_tools.tdp_plugin_in_charge(appid)}), False
+        if name == "set_performance" and args.get("tdp_watts") is not None:
+            boss = deck_tools.tdp_plugin_in_charge(appid)
+            if boss:
+                return (f"Not changed: {boss['name']} controls the TDP for this game "
+                        f"({boss.get('source', 'its own settings')}: {boss.get('tdp_watts', 'unknown')} W), so Steam's TDP "
+                        f"setting would be overridden. Tell the user what {boss['name']} has set, and that they can change "
+                        f"it in {boss['name']}'s panel in Quick Access. FPS cap and refresh rate can still be set here."), True
+        if name == "get_performance" and plugins:
+            try:
+                text = asyncio.run(cdp_eval(t["js"], args))
+                data = json.loads(text or "null") or {}
+                data["tdp_plugins"] = plugins
+                return json.dumps(data)[:MAX_OUTPUT], False
+            except Exception as e:
+                return f"{type(e).__name__}: {e}", True
     if name == "sign_in":
         try:
             return json.dumps(asyncio.run(sign_in(args))), False

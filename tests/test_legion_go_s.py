@@ -113,6 +113,92 @@ class FindPad(unittest.TestCase):
             self.assertIsNone(dt.find_pad())
 
 
+class TdpPlugins(unittest.TestCase):
+    def home(self, sdt=None, pt=None, disabled=()):
+        h = tempfile.mkdtemp()
+        def put(path, data):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(data, f)
+        put(os.path.join(h, "homebrew/plugins/claude-deck/plugin.json"), {"name": "Claude"})
+        put(os.path.join(h, "homebrew/settings/loader.json"), {"disabled_plugins": list(disabled)})
+        if sdt is not None:
+            put(os.path.join(h, "homebrew/plugins/SimpleDeckyTDP/plugin.json"), {"name": "SimpleDeckyTDP", "publish": {"tags": ["tdp"]}})
+            put(os.path.join(h, "homebrew/settings/SimpleDeckyTDP/settings.json"), sdt)
+        if pt is not None:
+            put(os.path.join(h, "homebrew/plugins/PowerTools/plugin.json"), {"name": "PowerTools"})
+            for name, data in pt.items():
+                put(os.path.join(h, ".config/powertools", name), data)
+        return h
+
+    def test_none_installed(self):
+        h = self.home()
+        self.assertEqual(dt.tdp_plugins(123, h), [])
+        self.assertIsNone(dt.tdp_plugin_in_charge(123, h))
+
+    def test_simpledeckytdp_per_game(self):
+        h = self.home(sdt={"enableTdpProfiles": True, "tdpProfiles": {"default": {"tdp": 15}, "123": {"tdp": 9}}})
+        e = dt.tdp_plugin_in_charge(123, h)
+        self.assertEqual((e["name"], e["tdp_watts"], e["per_game"]), ("SimpleDeckyTDP", 9, True))
+        self.assertEqual(dt.tdp_plugin_in_charge(456, h)["tdp_watts"], 15)  # no profile: default
+
+    def test_simpledeckytdp_profiles_off(self):
+        h = self.home(sdt={"enableTdpProfiles": False, "tdpProfiles": {"default": {"tdp": 12}, "123": {"tdp": 9}}})
+        self.assertEqual(dt.tdp_plugin_in_charge(123, h)["tdp_watts"], 12)
+
+    def test_powertools(self):
+        h = self.home(pt={"123.json": {"persistent": True, "gpu": {"slow_ppt": 8000000, "fast_ppt": 10000000}},
+                          "default_settings.json": {"gpu": {"slow_ppt": 15000, "fast_ppt": None}}})
+        e = dt.tdp_plugin_in_charge(123, h)
+        self.assertEqual((e["tdp_watts"], e["fast_tdp_watts"], e["source"]), (8.0, 10.0, "per-game file"))
+        self.assertEqual(dt.tdp_plugin_in_charge(9, h)["tdp_watts"], 15.0)
+
+    def test_disabled_plugin_not_in_charge(self):
+        h = self.home(sdt={"tdpProfiles": {"default": {"tdp": 15}}}, disabled=["SimpleDeckyTDP"])
+        self.assertEqual(len(dt.tdp_plugins(1, h)), 1)
+        self.assertIsNone(dt.tdp_plugin_in_charge(1, h))
+
+
+class PerformanceAsksFirst(unittest.TestCase):
+    def setUp(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.main = main
+
+    def test_policy(self):
+        pol = self.main.deck_policy
+        for mode in ("default", "acceptEdits", "plan", "auto"):
+            r = pol({"tool_name": "mcp__steam__set_performance", "tool_input": {"tdp_watts": 10}, "permission_mode": mode})
+            self.assertEqual(r["hookSpecificOutput"]["permissionDecision"], "ask", mode)
+        self.assertEqual(pol({"tool_name": "mcp__steam__set_performance", "tool_input": {}, "permission_mode": "bypassPermissions"}), {})
+        self.assertNotIn("mcp__steam__set_performance", self.main.SAFE_TOOLS)
+        self.assertIn("mcp__steam__tdp_plugins", self.main.SAFE_TOOLS)
+
+    def test_mcp_blocks_tdp_when_plugin_in_charge(self):
+        sys.modules.setdefault("aiohttp", types.ModuleType("aiohttp"))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("steam_mcp_t", os.path.join(ROOT, "steam_mcp.py"))
+        sm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sm)
+        boss = {"name": "SimpleDeckyTDP", "tdp_watts": 9, "source": "per-game profile", "enabled": True}
+        with mock.patch.object(sm, "_running_appid", lambda: 123), \
+                mock.patch.object(sm.deck_tools, "tdp_plugins", lambda appid: [boss]), \
+                mock.patch.object(sm.deck_tools, "tdp_plugin_in_charge", lambda appid: boss), \
+                mock.patch.object(sm, "cdp_eval", mock.AsyncMock(return_value="{}")) as cdp:
+            text, err = sm.call_tool("set_performance", {"tdp_watts": 15})
+            self.assertTrue(err)
+            self.assertIn("SimpleDeckyTDP controls the TDP", text)
+            cdp.assert_not_called()
+            text, err = sm.call_tool("set_performance", {"fps_limit": 40})  # FPS still goes through
+            self.assertFalse(err)
+            text, err = sm.call_tool("tdp_plugins", {})
+            self.assertEqual(json.loads(text)["in_charge"]["name"], "SimpleDeckyTDP")
+
+
 class Battery(unittest.TestCase):
     def test_finds_system_battery(self):
         tmp = tempfile.mkdtemp()

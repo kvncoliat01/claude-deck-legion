@@ -730,6 +730,98 @@ class ChordWatcher:
                     await self.on_up(role)
 
 
+# --- other plugins that control TDP ----------------------------------------------------
+# Decky plugins like SimpleDeckyTDP and PowerTools set the TDP themselves, often per game. Steam's
+# own TDP slider (what set_performance moves) then doesn't decide the real limit, so Claude reads
+# their settings and leaves them alone. Read-only: nothing here writes another plugin's files.
+# SimpleDeckyTDP: ~/homebrew/settings/SimpleDeckyTDP/settings.json, "tdpProfiles" keyed by game id
+# ("default" too), used per game when "enableTdpProfiles" is on (its py_modules/plugin_settings.py).
+# PowerTools: ~/.config/powertools/<appid>.json per game, default_settings.json otherwise, with
+# gpu.slow_ppt/fast_ppt in the device's power units (its backend/src/utility.rs, persist/).
+KNOWN_TDP_PLUGINS = {"simpledeckytdp": "SimpleDeckyTDP", "powertools": "PowerTools"}
+
+
+def _read_json(path):
+    import json
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _watts(v):
+    """A power value in W, mW or uW -> watts (PowerTools stores device units)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    if v > 100000:
+        v /= 1000000
+    elif v > 1000:
+        v /= 1000
+    return round(v, 1)
+
+
+def tdp_plugins(appid=None, home=None):
+    """Installed Decky plugins that control TDP, with what they set for `appid` where readable.
+
+    [] when there are none (then nothing about TDP changes). Each entry: name, enabled, and, when
+    its settings could be read, per_game (a game-specific profile applies), tdp_watts, source."""
+    home = home or HOME
+    hb = os.path.join(home, "homebrew")
+    loader = _read_json(os.path.join(hb, "settings", "loader.json")) or {}
+    disabled = set(loader.get("disabled_plugins") or [])
+    found = []
+    for pj in sorted(glob.glob(os.path.join(hb, "plugins", "*", "plugin.json"))):
+        meta = _read_json(pj) or {}
+        name = str(meta.get("name") or os.path.basename(os.path.dirname(pj)))
+        key = name.lower().replace(" ", "")
+        text = " ".join([name, str(meta.get("publish", {}).get("description", "")),
+                         " ".join(meta.get("publish", {}).get("tags", []) or [])]).lower()
+        if key not in KNOWN_TDP_PLUGINS and "tdp" not in text:
+            continue
+        if name == "Claude":
+            continue
+        e = {"name": name, "enabled": name not in disabled}
+        gid = str(appid) if appid else None
+        if key == "simpledeckytdp":
+            st = _read_json(os.path.join(hb, "settings", "SimpleDeckyTDP", "settings.json"))
+            if st is None:
+                e["note"] = "settings not readable"
+            else:
+                profiles = st.get("tdpProfiles") or {}
+                per_game = bool(st.get("enableTdpProfiles")) and gid in profiles
+                prof = profiles.get(gid) if per_game else profiles.get("default")
+                e.update(per_game=per_game, tdp_watts=(prof or {}).get("tdp"),
+                         source="per-game profile" if per_game else "default profile")
+        elif key == "powertools":
+            base = os.path.join(home, ".config", "powertools")
+            st = _read_json(os.path.join(base, f"{gid}.json")) if gid else None
+            per_game = bool(st and st.get("persistent", True))
+            if not per_game:
+                st = _read_json(os.path.join(base, "default_settings.json"))
+            if st is None:
+                e["note"] = "settings not readable"
+            else:
+                gpu = st.get("gpu") or {}
+                e.update(per_game=per_game, tdp_watts=_watts(gpu.get("slow_ppt")),
+                         fast_tdp_watts=_watts(gpu.get("fast_ppt")),
+                         source="per-game file" if per_game else "default settings")
+        else:
+            e["note"] = "a TDP plugin this version can't read; ask before changing TDP"
+        found.append(e)
+    return found
+
+
+def tdp_plugin_in_charge(appid=None, home=None):
+    """The enabled plugin that sets the TDP for this game (a readable TDP value), or None."""
+    for e in tdp_plugins(appid, home):
+        if e.get("enabled") and (e.get("tdp_watts") is not None or "can't read" in e.get("note", "")):
+            return e
+    return None
+
+
 # --- status ---------------------------------------------------------------------------
 
 def battery(base="/sys/class/power_supply"):

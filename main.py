@@ -58,7 +58,7 @@ VOICE_HINT = ("voice. Your reply will be read aloud, so answer in one to three s
 SAFE_TOOLS = [
     "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Task", "Agent",
     "mcp__steam__list_games", "mcp__steam__game_info", "mcp__steam__running_games",
-    "mcp__steam__get_performance", "mcp__steam__set_performance", "mcp__steam__list_compat_tools",
+    "mcp__steam__get_performance", "mcp__steam__tdp_plugins", "mcp__steam__list_compat_tools",
     "mcp__steam__set_compat_tool", "mcp__steam__set_launch_options", "mcp__steam__launch_game",
     "mcp__steam__screenshot", "mcp__steam__sign_in", "mcp__steam__backup_saves", "mcp__steam__list_backups",
     "Bash(flatpak list*)", "Bash(flatpak info*)", "Bash(flatpak search*)", "Bash(df *)", "Bash(free*)",
@@ -93,7 +93,8 @@ picking with the d-pad is much easier than typing.
 and offer an alternative; don't retry the same thing. Some actions (sudo, unlocking the OS \
 partition, formatting disks) are blocked outright by plugin policy.
 - Use the `steam` MCP tools to manage games: list/launch/stop games, launch options, Proton \
-versions, performance (FPS limit, TDP, refresh rate). `steam_js` runs arbitrary JavaScript in \
+versions, performance (FPS limit, TDP, refresh rate). Changing performance settings always shows \
+the user an approval card first; say what you'd change and why. `steam_js` runs arbitrary JavaScript in \
 Steam's UI context (SteamClient, appStore, collectionStore, settingsStore...) for anything else.
 - Performance tools only work while Steam is in Game Mode.
 - Each user message may start with a <deck_context> block (current game, battery, performance \
@@ -192,6 +193,16 @@ def _system_prompt():
                  "(check get_performance's limits before setting one), and its buttons: Legion and QAM "
                  "buttons, two back paddles Y1 (left) and Y2 (right), no L5/R5 and no left trackpad. "
                  "Steam Deck compatibility ratings are a rough guide only, because the screen and chip differ.")
+    try:
+        plugins = deck_tools.tdp_plugins()
+    except Exception:
+        plugins = []
+    if plugins:
+        names = ", ".join(p["name"] for p in plugins)
+        text += (f"\n- TDP plugins installed: {names}. They set the TDP themselves, often per game, so Steam's TDP "
+                 "setting may not decide the real limit. Before any TDP advice or change, call `steam.tdp_plugins` "
+                 "(or read get_performance's tdp_plugins), tell the user what the plugin has set for the game, and "
+                 "don't override it: a change goes through that plugin's own panel, by the user.")
     return text
 
 
@@ -258,6 +269,9 @@ def deck_policy(inp):
                     return out("deny", f"Blocked by plugin policy: {why}.")
         if ASK_BASH.search(cmd) and inp.get("permission_mode") != "bypassPermissions":
             return out("ask", "Deletes, stops or changes system state.")
+    elif tool == "mcp__steam__set_performance" and inp.get("permission_mode") != "bypassPermissions":
+        # TDP, FPS cap and refresh rate changes always ask first (Full trust aside), in Auto too.
+        return out("ask", "Changes the performance settings (TDP, FPS cap or refresh rate).")
     elif tool == "mcp__steam__steam_js" and inp.get("permission_mode") != "bypassPermissions":
         if re.search(r"Uninstall|Delete|Remove|SetSetting|Terminate|Shutdown|Restart|Factory", ti.get("code", "")):
             return out("ask", "Changes Steam settings or removes something.")
