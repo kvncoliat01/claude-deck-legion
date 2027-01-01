@@ -913,13 +913,17 @@ class BlockGameInput(unittest.TestCase):
         self.assertIn("AddMinimumCompositionStateRequest(state)", src)
         self.assertIn("holdGameInput(id, false)", src)
 
-    def test_notification_holds_card_without_hook(self):
-        """test5: the card went away after a few seconds (only a notification kept Steam's layer up)."""
+    def test_menu_instead_of_notifications(self):
+        """test8: no notifications while an approval waits (Kevin); the Quick Access menu shows it."""
         src = open(os.path.join(ROOT, "src", "index.tsx")).read()
-        self.assertIn("if (overGame && !compositionHook()) startKeepAlive();", src)
-        self.assertIn('waitingOverGame() || stopKeepAlive("answered")', src)
-        self.assertIn('stopKeepAlive("Claude stopped")', src)
-        self.assertIn("if (keepTimer) return;", src)  # one notification, never stacked
+        self.assertIn('if (overGame && ask.kind === "tool" && !compositionHook() && !panelAsk) openAskInMenu(ask, "new");', src)
+        self.assertIn("&& !overGame) {", src)
+        self.assertNotIn("startKeepAlive", src)
+        self.assertIn("closeAskInMenu(id)", src)
+        i = src.index("function PanelAsk")
+        seg = src[i:i + 4000]
+        self.assertIn('"data-cd-hint": "1"', seg)  # focus starts on the hint, not on Allow or Deny
+        self.assertNotIn('autoFocus: true, "data-cd-deny"', seg)
 
     def test_unload_is_bounded(self):
         src = open(os.path.join(ROOT, "main.py")).read()

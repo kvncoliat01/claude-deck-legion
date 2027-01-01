@@ -228,7 +228,14 @@ function useStore(counts = true) {
       subscribers.delete(f);
       if (counts) viewers--;
       // v1.0.21: an approval that came while the panel was open pops up once it closes.
-      if (counts && viewers === 0) setTimeout(() => showWaitingAsks("panel closed"), 300);
+      if (counts && viewers === 0) {
+        if (panelAsk && asks.some((a) => a.id === panelAsk)) {
+          // Closed without answering: the approval keeps waiting in the panel; Y1 + A / Y1 + B still answer it.
+          logUi(`approval ${panelAsk.slice(-6)}: Quick Access menu closed while it still waits; Y1 + A or Y1 + B still answers it`);
+          panelAsk = null;
+        }
+        setTimeout(() => showWaitingAsks("panel closed"), 300);
+      }
     };
   }, []);
 }
@@ -328,13 +335,14 @@ function AskOverGame() {
     const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-deny]")?.focus(), 60);
     return () => clearTimeout(t);
   }, [ask?.id]);
-  const showing = !!ask && askPopup;
+  const inMenu = !!ask && panelAsk === ask.id;
+  const showing = !!ask && askPopup && !inMenu;
   useStoreComposition(2 /* Overlay with input */, showing, `approval ${ask?.id.slice(-6) ?? ""}`);
   useEffect(() => {
     if (!ask || !askPopup) return;
     compositionDiag();
     const id = ask.id;
-    logUi(`approval ${id.slice(-6)}: over-game card drawn (${compositionHook() ? "over-game hook" : compositionStore() ? "Steam's store" : "no hook or store"})`);
+    logUi(`approval ${id.slice(-6)}: ${panelAsk === id ? "in the Quick Access menu" : `over-game card drawn (${compositionHook() ? "over-game hook" : compositionStore() ? "Steam's store" : "no hook or store"})`}`);
     // The game gets no controller input while the card is up, so Y1 + A only answers it.
     holdGameInput(id, true).then((m) => logUi(`approval ${id.slice(-6)}: ${m}`)).catch((e) => logUi(`approval ${id.slice(-6)}: hold input failed: ${e}`));
     return () => {
@@ -342,7 +350,7 @@ function AskOverGame() {
       void holdGameInput(id, false).catch(() => {});
     };
   }, [ask?.id]);
-  if (!ask || !askPopup) return null;
+  if (!ask || !askPopup || inMenu) return null;
   const title = ask.title || ask.description || `Use ${ask.tool}`;
   const decide = (d: "allow" | "deny") => {
     overGameAsks = overGameAsks.filter((x) => x !== ask.id);
@@ -407,67 +415,78 @@ function showWaitingAsks(why: string) {
   for (const a of asks) {
     if (a.kind !== "tool" || overGameAsks.includes(a.id) || askModals.has(a.id)) continue;
     if (popAsk(a, why)) shown++;
+    if (Router.MainRunningApp && !compositionHook() && !panelAsk && why !== "panel closed") openAskInMenu(a, why);
   }
   if (shown) notify();
 }
 
-/** v1.0.21: over a game without Steam's over-game hook, the pop-up is only seen while a notification
- *  keeps Steam's layer up. test5 kept one long notification, but it stayed in the corner after the
- *  approval was answered (Kevin). Now one short notification is shown again every few seconds while any
- *  over-game approval waits, one at a time, and it stops (and is dismissed) as soon as none is left. */
-let keepTimer: ReturnType<typeof setInterval> | null = null;
-let keepToast: { dismiss?: () => void } | null = null;
-let keepStarted = 0;
-const KEEP_MS = 4000, KEEP_MAX_MS = 180000;
-function waitingOverGame() {
-  return asks.some((a) => a.kind === "tool" && overGameAsks.includes(a.id));
+/** v1.0.21-test8: on the Legion, Steam's over-game hook isn't found, so the pop-up over the game only
+ *  showed while a notification kept Steam's layer up, and Kevin asked for no notifications while an
+ *  approval waits. So there, the approval opens the Quick Access menu on Claude's panel instead: Steam
+ *  shows it over the game and takes the controller, so the game gets nothing. Deny has focus first,
+ *  B denies, Y1 + A allows, and the menu closes by itself once the approval is answered. */
+let panelAsk: string | null = null;
+
+function openAskInMenu(ask: Ask, why: string) {
+  panelAsk = ask.id;
+  reopenPanel();
+  logUi(`approval ${ask.id.slice(-6)} (${why}): shown in the Quick Access menu over the game (no over-game hook)`);
+  notify();
 }
-let dismissLogged = false;
-function dropKeepToast() {
-  if (keepToast) {
-    let how = "";
-    try {
-      if (typeof keepToast.dismiss === "function") keepToast.dismiss();
-      else how = "no dismiss on this Decky, it ends by itself in 5 s";
-    } catch (e) {
-      how = `dismiss failed (${e}), it ends by itself in 5 s`;
-    }
-    if (how && !dismissLogged) {
-      dismissLogged = true;
-      logUi(`approval notification: ${how}`);
-    }
-  }
-  keepToast = null;
-}
-function keepToastTick() {
-  if (!waitingOverGame() || !Router.MainRunningApp || Date.now() - keepStarted > KEEP_MAX_MS) {
-    stopKeepAlive(waitingOverGame() ? "3 minutes passed" : "no approval waiting");
+
+function closeAskInMenu(id: string) {
+  if (panelAsk !== id) return;
+  panelAsk = null;
+  const next = asks.find((a) => a.kind === "tool" && overGameAsks.includes(a.id));
+  if (next && Router.MainRunningApp) {
+    openAskInMenu(next, "next");
     return;
   }
-  dropKeepToast();
-  keepToast = toaster.toast({
-    title: "Claude needs your OK",
-    body: "Hold Y1 and press A to allow, or Y1 and B to deny.",
-    icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
-    onClick: openChatFromToast,
-    duration: KEEP_MS + 800,
-    playSound: false,
-    showNewIndicator: false,
-  } as any) as any;
+  try {
+    Navigation.CloseSideMenus();
+  } catch {}
+  logUi(`approval ${id.slice(-6)}: Quick Access menu closed, back to the game`);
 }
-function startKeepAlive() {
-  if (keepTimer) return; // one notification for all waiting approvals, never stacked
-  keepStarted = Date.now();
-  logUi("approval notification kept up to hold the pop-up over the game");
-  keepToastTick();
-  keepTimer = setInterval(keepToastTick, KEEP_MS);
-}
-function stopKeepAlive(why: string) {
-  if (!keepTimer && !keepToast) return;
-  if (keepTimer) clearInterval(keepTimer);
-  keepTimer = null;
-  dropKeepToast();
-  logUi(`approval notification stopped: ${why}`);
+
+function PanelAsk() {
+  const ask = asks.find((a) => a.id === panelAsk);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-hint]")?.focus(), 80);
+    return () => clearTimeout(t);
+  }, [ask?.id]);
+  if (!ask) return null;
+  const title = ask.title || ask.description || `Use ${ask.tool}`;
+  return (
+    <PanelSection>
+      <div ref={box} style={{ background: v("sunken"), border: `1px solid ${v("accent")}`, borderRadius: v("r"), padding: "12px 14px" }}>
+        <Stack gap={10}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", color: v("accent") }}>
+            <Icon name="shield" size={18} />
+            <span style={{ fontSize: "12px", fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" }}>Claude needs your OK</span>
+          </div>
+          <div style={{ fontSize: "16px", fontWeight: 600, color: v("text") }}>{title}</div>
+          {ask.reason && <div style={{ fontSize: "13px", color: v("body") }}>{ask.reason}</div>}
+          {/* Focus starts on this hint, not on a button: a plain A does nothing, so Y1 + A can't also
+              press the focused button (the chord and Steam's A would race). Tap or move down to the buttons. */}
+          <Focusable {...({ onCancel: () => answer(ask.id, "deny"), onCancelButton: () => answer(ask.id, "deny") } as any)}>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, width: "100%", border: "none", fontSize: "13px" }} onClick={() => {}} {...({ autoFocus: true, "data-cd-hint": "1" } as any)}>
+              Hold Y1 and press A to allow, or Y1 and B to deny
+            </DialogButton>
+          </Focusable>
+          <Focusable style={{ display: "flex", gap: "8px" }} {...({ onCancel: () => answer(ask.id, "deny"), onCancelButton: () => answer(ask.id, "deny") } as any)}>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, flex: 1 }} onClick={() => answer(ask.id, "deny")} {...({ "data-cd-deny": "1" } as any)}>
+              Deny
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...primaryBtn, flex: 1 }} onClick={() => answer(ask.id, "allow")}>
+              Allow
+            </DialogButton>
+          </Focusable>
+          <div style={{ fontSize: "12px", color: v("dim") }}>B denies. You can also tap Allow or Deny.</div>
+        </Stack>
+      </div>
+    </PanelSection>
+  );
 }
 
 function onAsk(ask: Ask) {
@@ -477,15 +496,15 @@ function onAsk(ask: Ask) {
   // Over a game they draw like the answer caption; elsewhere they open as a Steam dialog. If the panel
   // is open, the pop-up waits until it closes (showWaitingAsks).
   const overGame = popAsk(ask, "new") && !!Router.MainRunningApp;
-  if (!viewers || ptt !== "idle" || overGame) {
-    if (overGame && !compositionHook()) startKeepAlive();
-    else
-      toaster.toast({
-        title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
-        body: overGame ? "Hold Y1 and press A to allow, or Y1 and B to deny." : ask.kind === "question" ? ask.questions?.[0]?.question ?? "" : ask.title || ask.description || ask.summary,
-        icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
-        onClick: openChatFromToast,
-      });
+  // No notification for an approval over a game (Kevin: they kept opening and closing while it waited).
+  if (overGame && ask.kind === "tool" && !compositionHook() && !panelAsk) openAskInMenu(ask, "new");
+  if ((!viewers || ptt !== "idle") && !overGame) {
+    toaster.toast({
+      title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
+      body: ask.kind === "question" ? ask.questions?.[0]?.question ?? "" : ask.title || ask.description || ask.summary,
+      icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
+      onClick: openChatFromToast,
+    });
   }
   notify();
 }
@@ -495,7 +514,7 @@ const handlers: [string, (x: any) => void][] = [
   ["claude_delta", (t: string) => ((streaming += t), (notice = ""), notify())],
   ["claude_status", (r: boolean) => ((running = r), r || ((streaming = ""), (notice = "")), notify())],
   ["claude_ask", onAsk],
-  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), (overGameAsks = overGameAsks.filter((x) => x !== id)), closeAskModal(id), waitingOverGame() || stopKeepAlive("answered"), logUi(`approval ${id.slice(-6)}: done, pop-up closed`), notify())],
+  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), (overGameAsks = overGameAsks.filter((x) => x !== id)), closeAskModal(id), closeAskInMenu(id), logUi(`approval ${id.slice(-6)}: done, pop-up closed`), notify())],
   ["claude_usage", (u: Usage) => ((usage = u), notify())],
   ["claude_notice", (t: string) => ((notice = t), notify())],
   ["claude_mode", (m: Mode) => ((mode = m), notify())],
@@ -2331,6 +2350,7 @@ function Panel() {
 
   return (
     <Root>
+      {panelAsk && <PanelAsk />}
       <PanelSection>
         <Stack gap={14} style={{ padding: "4px 0 8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -2652,7 +2672,6 @@ export default definePlugin(() => {
       routerHook.removeRoute(CHAT_ROUTE);
       routerHook.removeGlobalComponent("ClaudeCaption");
       routerHook.removeGlobalComponent("ClaudeAsk");
-      stopKeepAlive("Claude stopped");
       removeFonts();
       removeSignIn();
       removeSteamHooks();
