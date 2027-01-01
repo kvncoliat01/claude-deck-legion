@@ -607,7 +607,16 @@ const snap = () => {
 };
 T.before = snap();
 let sub = null;
-try { if (perf && perf.RegisterForStateChanges) sub = perf.RegisterForStateChanges(b => { T.notices++; if (typeof b === "string" && T.states.length < 20) T.states.push(b); }); } catch {}
+const b64of = b => {
+  if (typeof b === "string") return b;
+  try {
+    const u = b instanceof Uint8Array ? b : (b instanceof ArrayBuffer ? new Uint8Array(b) : (b && b.buffer ? new Uint8Array(b.buffer) : null));
+    if (!u) return null;
+    let str = ""; for (let i = 0; i < u.length; i++) str += String.fromCharCode(u[i]);
+    return btoa(str);
+  } catch { return null; }
+};
+try { if (perf && perf.RegisterForStateChanges) sub = perf.RegisterForStateChanges(b => { T.notices++; const x = b64of(b); if (x && T.states.length < 20) T.states.push(x); }); } catch {}
 T.timer = setInterval(() => { try { const s = snap(); for (const [k, v] of Object.entries(s)) if (T.before[k] !== v) T.changes[k] = v; } catch {} }, 250);
 T.stop = () => {
   clearInterval(T.timer);

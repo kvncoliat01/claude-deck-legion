@@ -251,6 +251,15 @@ def learn_fps_slider_obs(obs, target=43):
     if value is None:
         value = int(target)
     found = {"version": 2, "learned_with": value, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    # v1.0.17: on the Legion Go S the store's setters can't be wrapped (they're bound and read-only),
+    # so the slider's call isn't seen, but its effect on the store's state is. A changed frame-limit
+    # field in the state means the store's own setter is the way to move the slider.
+    state_field = None
+    for pg in pages:
+        for k, v in (pg.get("changes") or {}).items():
+            leaf = k.split(".")[-1]
+            if v == value and leaf in ("fps_limit", "fps_limit_external") and pg.get("store"):
+                state_field = (pg.get("page"), k)
     for pg in pages:
         for c in pg.get("calls") or []:
             m = c.get("method", "")
@@ -268,6 +277,11 @@ def learn_fps_slider_obs(obs, target=43):
             if v == value and FPS_WORDS.search(k.split(".")[-1]):
                 found["field"] = k
                 found.setdefault("page", pg.get("page"))
+    if state_field and "call" not in found:
+        found["call"] = {"on": "SystemPerfStore", "method": "SetFPSLimit", "args": [False, value], "index": 1}
+        found["enable"] = {"on": "SystemPerfStore", "method": "SetFPSLimitEnabled", "args": [True]}
+        found["page"], found["field"] = state_field
+        found["from_state"] = True
     msgs = [m for pg in pages for m in pg.get("msgs") or []]
     try:
         legacy = learn_fps_slider(msgs, value, save=False) if msgs else None
@@ -279,8 +293,10 @@ def learn_fps_slider_obs(obs, target=43):
     if not any(k in found for k in ("call", "template", "field")):
         calls = sum(len(pg.get("calls") or []) for pg in pages)
         changes = sum(len(pg.get("changes") or {}) for pg in pages)
+        notices = sum(pg.get("notices") or 0 for pg in pages)
         raise ValueError(
             f"I watched {len(pages)} Steam page(s) for 30 seconds and saw no frame-limit change "
+            f"(Steam sent {notices} state update(s)) "
             f"({calls} performance calls, {len(msgs)} settings updates, {changes} changed settings). "
             "Start a game first, then tap Teach and move the Framerate Limit slider in Quick Access > Performance.")
     with open(FPS_SLIDER_FILE, "w") as f:
@@ -354,6 +370,28 @@ def scrub(x, key=""):
     return x
 
 
+def _state_numbers(states):
+    """Small numbers (10 to 240) in Steam's performance state updates, by protobuf path: where the
+    frame limit sits in the state when the store's own fields don't show it."""
+    import base64
+    out = []
+    for b64 in states[-5:]:
+        try:
+            items = pb_decode(base64.b64decode(b64))
+        except (ValueError, TypeError):
+            continue
+        found = {}
+        def walk(its, path):
+            for f, wt, v in its:
+                if wt == 0 and isinstance(v, int) and 10 <= v <= 240:
+                    found[".".join(map(str, path + [f]))] = v
+                elif wt == 2 and isinstance(v, list):
+                    walk(v, path + [f])
+        walk(items, [])
+        out.append(found)
+    return out
+
+
 def build_report(version="", limit=30):
     """Settings > Send report: recent performance changes, the latest performance check, the FPS
     slider teaching. Nothing is uploaded; the user copies it. Saved to REPORT_FILE too."""
@@ -379,7 +417,8 @@ def build_report(version="", limit=30):
         teach = {"tabs": teach.get("tabs"), "gamescope": teach.get("gamescope"),
                  "pages": [{"page": p.get("page"), "calls": (p.get("calls") or [])[-15:], "changes": p.get("changes"),
                             "was": p.get("was"), "settings_updates": len(p.get("msgs") or []), "notices": p.get("notices"),
-                            "hooked": p.get("hooked")} for p in teach.get("pages") or []]}
+                            "hooked": p.get("hooked"), "state_numbers": _state_numbers(p.get("states") or [])}
+                           for p in teach.get("pages") or []]}
     slider = load(FPS_SLIDER_FILE)
     if slider:
         slider = {k: slider.get(k) for k in ("learned_with", "time", "page", "call", "enable", "field", "path", "kind") if k in slider}

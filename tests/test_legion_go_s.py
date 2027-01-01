@@ -538,6 +538,22 @@ class TeachSliderEverywhere(unittest.TestCase):
         self.assertEqual(plan["call"]["args"], [False, 90])
         self.assertEqual(plan["enable"]["method"], "SetFPSLimitEnabled")
 
+    def test_learns_from_store_state_when_setters_hidden(self):
+        """The Legion's store setters are bound and read-only, so only the state change is seen."""
+        obs = {"pages": [{"page": "SharedJSContext", "store": True, "msgs": [], "calls": [],
+                          "changes": {"m_msgState.settings.per_app.fps_limit": 43}, "notices": 1}]}
+        with self.tmp():
+            found = dt.learn_fps_slider_obs(obs, 43)
+            self.assertTrue(found["from_state"])
+            plan = dt.fps_slider_plan(90)
+        self.assertEqual(plan["call"], {"on": "SystemPerfStore", "method": "SetFPSLimit", "args": [False, 90]})
+        self.assertEqual(plan["field"], "m_msgState.settings.per_app.fps_limit")
+
+    def test_report_decodes_state_numbers(self):
+        import base64
+        b64 = base64.b64encode(dt.pb_encode([[1, 2, [[2, 2, [[3, 0, 43], [4, 0, 1]]]]]])).decode()
+        self.assertEqual(dt._state_numbers([b64]), [{"1.2.3": 43}])
+
     def test_learns_from_settings_message(self):
         import base64
         b64 = base64.b64encode(dt.pb_encode([[2, 2, [[33, 0, 43]]]])).decode()
