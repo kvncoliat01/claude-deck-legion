@@ -1,6 +1,6 @@
 {
-  "version": "1.0.5",
-  "zip": "claude-deck-1.0.5.zip",
-  "sha256": "04516605fcfc08e3387e4963d8e5474b30eb8b088beda4a8832fdf89f10cc95d",
-  "notes": "The Update button goes away once a version is installed. Signing out clears the usage meters, and a signed-out panel shows only the sign-in card, Theme, Show controller input and Check for updates."
+  "version": "1.0.6",
+  "zip": "claude-deck-1.0.6.zip",
+  "sha256": "ed2391d727c8c90f6b1f04dfb8d621fbd9814374e3444f9bbff79fb1d2f89114",
+  "notes": "Changing the TDP, FPS cap or refresh rate always asks you first. TDP plugins like SimpleDeckyTDP or PowerTools are read and respected: Claude tells you what they set and does not override them."
 }
