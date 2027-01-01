@@ -1,6 +1,6 @@
 {
-  "version": "1.0.18",
-  "zip": "claude-deck-1.0.18.zip",
-  "sha256": "48500e98d2fac5f1279d9c6831fb97fcd7e3db3637c7cbd249daef6c766ff4b8",
-  "notes": "Teach the FPS slider reads the slider's number on screen and watches every Steam call. Performance check moved lower in Settings. New Remote debug (SSH) switch for testing, off by default."
+  "version": "1.0.19",
+  "zip": "claude-deck-1.0.19.zip",
+  "sha256": "42ceef5b4b16d655307ac3761b84f60eedf7335795917f8d9133181166bc4e76",
+  "notes": "Remote debug (SSH) switch works from Game Mode after a one-time line in Konsole, which lets your user start and stop SSH only."
 }
