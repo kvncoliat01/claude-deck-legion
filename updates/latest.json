@@ -1,6 +1,6 @@
 {
-  "version": "1.0.4",
-  "zip": "claude-deck-1.0.4.zip",
-  "sha256": "b426989d1501b7b6f2bc653524087e170048eb4c68c6eff10dc4f37db5237558",
-  "notes": "The Update button no longer stays after updating: it is hidden for a version that is already installed, and pressing it re-checks instead of saying to check first."
+  "version": "1.0.3",
+  "zip": "claude-deck-1.0.3.zip",
+  "sha256": "f8c3c162de54c8045a799430ff37e88c66c09cea63569162f49f8c24ae56fa08",
+  "notes": "Legion Go S checks: refresh rate and TDP changes respect the handheld own limits (up to 120 Hz), TDP uses the per-game profile, battery found by type, Claude says handheld instead of Deck. Includes the in-game answer pop-up from 1.0.2."
 }

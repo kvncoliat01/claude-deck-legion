@@ -296,15 +296,6 @@ class Update(unittest.TestCase):
         p.update_offer["url"] = "https://example.com/evil.zip"
         self.assertIn("error", asyncio.run(p.download_update()))
 
-    def test_install_without_offer_rechecks(self):
-        p = self.main.Plugin()
-        cur = p._plugin_version()
-        with mock.patch.object(self.main.Plugin, "_folder_update", lambda self: {"latest": cur, "url": "f", "sha256": None, "notes": ""}), \
-                mock.patch.object(self.main.Plugin, "_release_update", mock.Mock(side_effect=RuntimeError("404"))):
-            r = asyncio.run(p.download_update())
-        self.assertTrue(r["up_to_date"])
-        self.assertEqual(r["current"], cur)
-
     def test_newest_of_folder_and_release(self):
         p = self.main.Plugin()
         folder = {"latest": "1.0.1", "url": "f", "sha256": None, "notes": ""}
