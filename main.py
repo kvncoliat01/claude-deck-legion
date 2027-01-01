@@ -689,7 +689,18 @@ class Plugin:
             return {"error": str(e)}
         fields = pw.split()
         return {"on": active == "active", "enabled": enabled == "enabled", "ip": _lan_ip(), "user": user,
-                "has_password": len(fields) > 1 and fields[1] == "P", "setup_line": self._ssh_setup_line(user)}
+                "has_password": len(fields) > 1 and fields[1] == "P", "setup_line": self._ssh_setup_line(user),
+                **self._ssh_setup_commands(user)}
+
+    def _ssh_setup_commands(self, user):
+        try:
+            script = self._ssh_setup_script(user)
+        except OSError:
+            return {}
+        short = script.replace(HOME, "~", 1)
+        ip = _lan_ip()
+        return {"setup_script": short, "setup_konsole": f"sudo bash {short}",
+                "setup_pc": f"ssh -t {user}@{ip} 'sudo bash {short}'" if ip else None}
 
     def _ssh_setup_line(self, user):
         """The one line the user pastes in Konsole once (sudo asks for their own password). It adds a
@@ -698,6 +709,18 @@ class Plugin:
                 '&&a.lookup("unit")=="sshd.service"&&s.user=="' + user + '"'
                 '&&["start","stop","restart"].indexOf(a.lookup("verb"))>=0)return polkit.Result.YES;});')
         return f"echo '{rule}' | sudo tee {SSH_RULE_FILE}"
+
+    def _ssh_setup_script(self, user):
+        """v1.0.20: the same rule as a small script in the user's home, so the one-time step is a short
+        command: sudo bash <script>, in Konsole or from a PC over SSH. Returns the script's path."""
+        rule = self._ssh_setup_line(user).split("'")[1]
+        path = os.path.join(HOME, ".local/share/claude-deck/ssh-setup.sh")
+        body = ("#!/bin/sh\n# Claude Deck: let " + user + " start and stop SSH (sshd.service) only. Run once with sudo.\n"
+                f"printf '%s\\n' '{rule}' > {SSH_RULE_FILE} && echo 'Done. Remote debug (SSH) now works from Game Mode.'\n")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(body)
+        return path
 
     async def set_remote_debug(self, on):
         """Settings > Remote debug: start or stop sshd (v1.0.19). Works once the one-time polkit rule is

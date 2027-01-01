@@ -770,6 +770,22 @@ class ReportUploads(unittest.TestCase):
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout), ["yes", "yes", "no", "no", "no"])
 
+    def test_ssh_setup_script_writes_the_rule(self):
+        import subprocess
+        d = tempfile.mkdtemp()
+        target = os.path.join(d, "49-claude-deck-sshd.rules")
+        with mock.patch.object(self.main, "SSH_RULE_FILE", target), mock.patch.object(self.main, "HOME", d), \
+                mock.patch.object(self.main, "_lan_ip", lambda: "192.168.1.20"):
+            cmds = self.p._ssh_setup_commands("deck")
+            script = cmds["setup_script"].replace("~", d, 1)
+            out = subprocess.run(["sh", script], capture_output=True, text=True, timeout=10)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            with open(target) as f:
+                written = f.read().strip()
+            self.assertEqual(written, self.p._ssh_setup_line("deck").split("'")[1])
+        self.assertEqual(cmds["setup_pc"], "ssh -t deck@192.168.1.20 'sudo bash ~/.local/share/claude-deck/ssh-setup.sh'")
+        self.assertEqual(cmds["setup_konsole"], "sudo bash ~/.local/share/claude-deck/ssh-setup.sh")
+
     def test_upload_goes_to_private_repo_and_never_carries_token(self):
         tok = "github_" + "pat_" + "B" * 40
         asyncio.run(self.p.set_report_token(tok))

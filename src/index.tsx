@@ -546,7 +546,7 @@ async function continueOnPhone() {
 
 const remoteDebugStatus = callable<[], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("remote_debug_status");
 
-type SshState = { on?: boolean; enabled?: boolean; ip?: string | null; user?: string; has_password?: boolean; setup_line?: string; error?: string; needs_setup?: boolean };
+type SshState = { on?: boolean; enabled?: boolean; ip?: string | null; user?: string; has_password?: boolean; setup_line?: string; setup_konsole?: string; setup_pc?: string | null; error?: string; needs_setup?: boolean };
 const setRemoteDebug = callable<[on: boolean], SshState>("set_remote_debug");
 
 /** Settings > Remote debug (SSH), testing only (v1.0.19). The plugin isn't root; after a one-time
@@ -570,17 +570,25 @@ function RemoteDebugRow() {
             if (r.error && !r.needs_setup) toaster.toast({ title: "Remote debug", body: `Couldn't turn it ${on ? "on" : "off"}: ${r.error}` });
           }} />
       </PanelSectionRow>
-      {st.needs_setup && st.setup_line && (
-        <PanelSectionRow>
-          <Field label="One-time setup" description={`In Desktop Mode, open Konsole${st.has_password ? "" : ", run passwd once to set a password"}, then paste this line and enter your password. Then tap I ran it and turn the switch on. It lets Claude Deck start and stop SSH only, nothing else.`} childrenLayout="below">
-            <div style={{ fontFamily: v("mono"), fontSize: "11px", background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", wordBreak: "break-all", userSelect: "text" }}>{st.setup_line}</div>
-            <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-              <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={() => copyText(st.setup_line!).then((ok) => ok && setCopied(true))}>{copied ? "Copied" : "Copy line"}</DialogButton>
-              <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={refresh}>I ran it</DialogButton>
-            </Focusable>
-          </Field>
-        </PanelSectionRow>
-      )}
+      {st.needs_setup && (st.setup_konsole || st.setup_line) && (() => {
+        // SSH already running: the easiest way is from the PC over SSH (v1.0.20). Otherwise Konsole.
+        const viaPc = !!(st.on && st.setup_pc);
+        const cmd = viaPc ? st.setup_pc! : st.setup_konsole ?? st.setup_line!;
+        const how = viaPc
+          ? "SSH is already on, so the easiest way is from your PC: open a terminal there and run this. Type your Legion password when asked."
+          : `In Desktop Mode, open Konsole${st.has_password ? "" : ", run passwd once to set a password"}, then run this and type your password.`;
+        return (
+          <PanelSectionRow>
+            <Field label="One-time setup" description={`${how} It lets Claude Deck start and stop SSH only, nothing else. Then tap I ran it and use the switch.${viaPc && st.setup_konsole ? ` Or in Konsole: ${st.setup_konsole}` : ""}`} childrenLayout="below">
+              <div style={{ fontFamily: v("mono"), fontSize: "12px", background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", wordBreak: "break-all", userSelect: "text" }}>{cmd}</div>
+              <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+                <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={() => copyText(cmd).then((ok) => ok && setCopied(true))}>{copied ? "Copied" : "Copy command"}</DialogButton>
+                <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={refresh}>I ran it</DialogButton>
+              </Focusable>
+            </Field>
+          </PanelSectionRow>
+        );
+      })()}
     </>
   );
 }
