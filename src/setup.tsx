@@ -65,7 +65,7 @@ function useSetup() {
     listeners.add(f);
     // The panel stays mounted, so also re-check on later mounts (chat page) once it's a minute old.
     if (!status || Date.now() - fetchedAt > 60e3) refreshSetup();
-    if (Date.now() - checkedUpdate > 6 * 3600e3) {
+    if (Date.now() - checkedUpdate > 10 * 60e3) {
       checkedUpdate = Date.now();
       checkUpdate()
         .then((u) => {
@@ -299,7 +299,17 @@ export function SetupCard() {
 }
 
 /** "Update to vX" row for Settings, when GitHub has a newer release. */
-const downloadUpdate = callable<[], { path?: string; sha256?: string; version?: string; error?: string }>("download_update");
+const downloadUpdate = callable<[], { path?: string; sha256?: string; version?: string; error?: string; up_to_date?: boolean; current?: string }>(
+  "download_update",
+);
+
+const vnum = (s?: string | null) => (s ?? "").match(/\d+/g)?.slice(0, 4).map(Number) ?? [];
+/** a > b for dotted versions ("1.0.10" > "1.0.9"). */
+function newer(a?: string | null, b?: string | null) {
+  const x = vnum(a), y = vnum(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
 
 /** Settings > Check for updates: looks at this fork's updates folder and GitHub releases, and installs a newer
  *  version only after the user confirms in Decky's own "Update Claude?" prompt. */
@@ -321,19 +331,38 @@ export function UpdateRow() {
   const install = async () => {
     setBusy("install");
     setNote("Downloading the update…");
-    const r = await downloadUpdate().catch((e) => ({ error: String(e) }) as { error: string; path?: string; sha256?: string; version?: string });
+    const r = await downloadUpdate().catch(
+      (e) => ({ error: String(e) }) as { error: string; path?: string; sha256?: string; version?: string; up_to_date?: boolean; current?: string },
+    );
     setBusy(null);
     if (!r.path) {
+      if (r.up_to_date) {
+        // Already installed (the button was left over from before the update): drop it.
+        update = { current: r.current, latest: r.current, update: false };
+        checkedUpdate = Date.now();
+        changed();
+        refreshSetup();
+      }
       setNote(r.error ?? "Download failed.");
       return;
     }
     setNote(null);
+    // After Decky installs it, the plugin reloads; if this panel stays open, re-check shortly so
+    // the button doesn't linger for a version that's already installed.
+    setTimeout(() => {
+      refreshSetup().then(() => changed());
+      checkUpdate()
+        .then((u) => ((update = u), (checkedUpdate = Date.now()), changed()))
+        .catch(() => {});
+    }, 8000);
     // Decky shows its own "Update Claude?" confirmation; nothing is installed unless the user confirms.
     (window as any).DeckyBackend.call("utilities/install_plugin", r.path, "Claude", r.version, r.sha256 ?? null, 2).catch((e: any) =>
       toaster.toast({ title: "Update failed", body: String(e) }),
     );
   };
-  const has = !!(update?.update && update.url);
+  // Never offer a version that's already installed (or older), whatever an earlier check said.
+  const installed = status?.plugin_version ?? update?.current ?? null;
+  const has = !!(update?.update && update.url && newer(update.latest, installed));
   return (
     <Focusable style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100%" }}>
       {has ? (

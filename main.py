@@ -1039,8 +1039,14 @@ class Plugin:
         """Download the release found by check_update and check it, then hand Decky a local file.
         Decky then asks the user to confirm before it installs anything."""
         offer = getattr(self, "update_offer", None)
-        if not offer:
-            return {"error": "No update to install. Check for updates first."}
+        if not offer:  # e.g. the plugin reloaded since the last check: check again now
+            u = await self.check_update()
+            offer = getattr(self, "update_offer", None)
+            if not offer:
+                if u.get("error"):
+                    return {"error": u["error"]}
+                return {"error": f"You're already on the newest version (v{u.get('current')}).",
+                        "up_to_date": True, "current": u.get("current")}
         url = offer["url"]
         if not (url.startswith(f"https://github.com/{REPO}/releases/download/") or url.startswith(UPDATES_RAW)):
             return {"error": "The update's download address isn't this plugin's GitHub release."}
