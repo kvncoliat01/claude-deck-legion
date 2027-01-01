@@ -535,6 +535,15 @@ function answer(id: string, decision: "allow" | "always" | "deny", answers?: Rec
   answerCall(id, decision, answers ?? null);
 }
 
+/** The TDP line for Claude's context: Steam's main TDP switch where it has one (the Legion Go S; the
+ *  profile's copy there stays off at 15 W), otherwise the game's profile (v1.0.21). */
+function tdpContext(p: any): string {
+  const ss = (window as any).settingsStore;
+  const st = ss?.m_ClientSettings || ss?.clientSettings || ss?.settings || {};
+  if (st.steamos_tdp_limit_enabled !== undefined) return st.steamos_tdp_limit_enabled ? `TDP ${st.steamos_tdp_limit}W` : "no TDP limit";
+  return p.is_tdp_limit_enabled ? `TDP ${p.tdp_limit}W` : "no TDP limit";
+}
+
 /** Deck status Claude gets with every message, so "this game" just works. */
 function deckContext(): Record<string, string> {
   const ctx: Record<string, string> = {};
@@ -546,7 +555,7 @@ function deckContext(): Record<string, string> {
       ctx["Performance"] = [
         p.is_fps_limit_enabled ? `FPS cap ${p.fps_limit}` : "no FPS cap",
         `refresh ${p.display_refresh_manual_hz}Hz`,
-        p.is_tdp_limit_enabled ? `TDP ${p.tdp_limit}W` : "no TDP limit",
+        tdpContext(p),
       ].join(", ");
     }
   } catch (e) {

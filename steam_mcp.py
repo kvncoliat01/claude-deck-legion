@@ -70,13 +70,20 @@ const perfStore = () => {
   return findExport(e => e && typeof e === "object" && "msgSettingsPerApp" in e && typeof e.SetFPSLimit === "function");
 };
 const setSetting = (key, value) => {
+  // Steam's settings store writes a client setting the way Steam itself does, when it has the method.
+  const ss = window.settingsStore;
+  for (const name of ["SetClientSetting", "SetSetting"]) {
+    if (ss && typeof ss[name] === "function") { try { return ss[name](key, value); } catch (e) { if (name === "SetSetting") throw e; } }
+  }
   const m = findModule("SteamClient.Settings.SetSetting(");
   let f = m && Object.values(m).find(x => typeof x === "function" && x.toString().includes("SetSetting("));
   if (!f) f = findExport(e => srcHas(e, "SteamClient.Settings.SetSetting(") && e.length >= 2);
   if (!f) throw new Error("This Steam version doesn't expose its settings writer, so this setting can't be changed from here");
   return f(key, value);
 };
-const steamSettings = () => (window.settingsStore && window.settingsStore.settings) || {};
+// Steam's client settings. On the Legion's Steam, settingsStore.settings is empty and the values live in
+// m_ClientSettings (PC session's read, Jan 1; older builds: clientSettings or settings).
+const steamSettings = () => { const ss = window.settingsStore; return (ss && (ss.m_ClientSettings || ss.clientSettings || ss.settings)) || {}; };
 // The TDP limit Steam uses, for get_performance and set_performance's read-back. On the Legion Go S
 // (and newer SteamOS) it's the settings-store switch steamos_tdp_limit_enabled with the watts in
 // steamos_tdp_limit; the performance profile's tdp fields there are an older copy with a 15 W max
@@ -88,7 +95,7 @@ const tdpSettingsLoaded = () => steamSettings().steamos_tdp_limit_enabled !== un
 const tdpNow = (pa) => {
   const st = steamSettings();
   if (tdpUsesSettings()) {
-    if (!tdpSettingsLoaded()) return { source: "Steam's TDP limit switch (settings)", enabled: null, watts: null, note: "Steam's performance settings aren't loaded yet; ask again in a few seconds" };
+    if (!tdpSettingsLoaded()) return { source: "Steam's TDP limit switch (settings)", enabled: null, watts: null, note: "Claude Deck couldn't find Steam's TDP setting on this Steam version; the Quick Access Performance tab shows it" };
     const on = !!st.steamos_tdp_limit_enabled;
     return { source: "Steam's TDP limit switch (settings)", enabled: on, watts: on ? Number(st.steamos_tdp_limit) : null,
              saved_watts: Number(st.steamos_tdp_limit), note: on ? undefined : "the TDP limit switch is off, so the saved watts aren't applied" };
@@ -452,10 +459,12 @@ if (ARGS.perf_overlay_level != null) {
 }
 // Settings route (the Legion): write the switch and watts, then wait until Steam's settings show them.
 const settingsTdp = async (on, watts) => {
-  for (let t = 0; !tdpSettingsLoaded() && t < 4000; t += 200) await sleep(200);
-  if (!tdpSettingsLoaded()) { failed.push("tdp: Steam's performance settings aren't loaded yet (this happens for a little while after Decky restarts); try again in a few seconds"); return; }
+  for (let t = 0; !tdpSettingsLoaded() && t < 1500; t += 200) await sleep(200);
+  if (!tdpSettingsLoaded()) { failed.push("tdp: Claude Deck couldn't find Steam's TDP setting (steamos_tdp_limit) on this Steam version. Don't retry: tell the user to set it in Quick Access > Performance, and that this is a Claude Deck bug to report"); return; }
   const want = (st) => !!st.steamos_tdp_limit_enabled === on && (watts == null || Number(st.steamos_tdp_limit) === watts);
   if (want(steamSettings())) { done.push("tdp (already set)"); return; }
+  const ss = window.settingsStore;
+  const writer = ss && typeof ss.SetClientSetting === "function" ? "settingsStore.SetClientSetting" : ss && typeof ss.SetSetting === "function" ? "settingsStore.SetSetting" : "Steam's settings writer";
   if (watts != null) await setSetting("steamos_tdp_limit", watts);
   await setSetting("steamos_tdp_limit_enabled", on);
   for (let t = 0; t <= (ARGS._wait_ms || 3000); t += 100) {
@@ -463,7 +472,7 @@ const settingsTdp = async (on, watts) => {
     await sleep(100);
   }
   const st = steamSettings();
-  failed.push(`tdp: Steam still shows the TDP limit ${st.steamos_tdp_limit_enabled ? "on at " + st.steamos_tdp_limit + " W" : "off"}`);
+  failed.push(`tdp: Steam still shows the TDP limit ${st.steamos_tdp_limit_enabled ? "on at " + st.steamos_tdp_limit + " W" : "off"} after writing it (${writer})`);
 };
 const tdpBySettings = tdpUsesSettings();
 if (tdpBySettings && ARGS.tdp_watts != null) await settingsTdp(ARGS.tdp_watts > 0, ARGS.tdp_watts > 0 ? ARGS.tdp_watts : null);
@@ -1132,7 +1141,15 @@ def _call_tool(name, args):
             text = _with_hardware_tdp(text, args)
         return (text or "null")[:MAX_OUTPUT], False
     except Exception as e:
-        return f"{type(e).__name__}: {e}", True
+        msg = f"{type(e).__name__}: {e}"
+        if name == "set_performance" and (args.get("tdp_watts") is not None or args.get("tdp_enabled") is not None):
+            try:
+                hw = deck_tools.hw_tdp()
+                if hw and hw.get("watts") is not None:
+                    msg += f" The handheld's power limit right now (firmware): {hw['watts']} W."
+            except Exception:
+                pass
+        return msg, True
 
 
 def _with_hardware_tdp(text, args, wait=3.0, read=None):

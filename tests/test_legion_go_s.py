@@ -258,6 +258,12 @@ globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { 
 // Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
 const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr", tdp_limit: 16, is_tdp_limit_enabled: false };
 globalThis.settingsStore = { settings: mode === "settingstdp" ? { steamos_tdp_limit_enabled: false, steamos_tdp_limit: 16 } : {} };
+if (mode === "legiontdp") {
+  // The Legion's Steam (PC session, Jan 1): settings is empty, the values live in m_ClientSettings,
+  // and the store writes them itself.
+  globalThis.settingsStore = { settings: {}, m_ClientSettings: { steamos_tdp_limit_enabled: true, steamos_tdp_limit: 11 },
+    SetClientSetting(k, v) { calls.push(["client", k, v]); setTimeout(() => { this.m_ClientSettings = { ...this.m_ClientSettings, [k]: v }; }, 30); } };
+}
 if (mode === "settingstdp") {
   // Steam's settings writer, found by its source like steam_mcp's setSetting does.
   const writer = function (k, v) { /* SteamClient.Settings.SetSetting( */ calls.push(["setting", k, v]); settingsStore.settings[k] = v; };
@@ -326,10 +332,10 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
     def test_tdp_waits_for_steam_settings_on_the_legion(self):
         """After a Decky restart Steam's settings can be missing; don't fall back to the profile's copy."""
         res = self.run_js("global", self.expr("set_performance", {"tdp_watts": 12, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}}))
-        self.assertIn("aren't loaded yet", res["err"])
+        self.assertIn("couldn't find Steam's TDP setting", res["err"])
         self.assertNotIn("tdp", [c[0] for c in res["calls"]])
         res = self.run_js("global", self.expr("get_performance", {"_tdp_by_settings": True}))
-        self.assertIn("aren't loaded yet", res["r"]["tdp"]["note"])
+        self.assertIn("couldn't find Steam's TDP setting", res["r"]["tdp"]["note"])
 
     def test_hardware_check_after_change(self):
         self.expr("get_performance", {})  # loads steam_mcp as self.sm
@@ -339,6 +345,19 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         out = json.loads(self.sm._with_hardware_tdp(json.dumps({"now": {"tdp_watts": None}}), {}, wait=0, read=lambda: {"watts": 33}))
         self.assertIn("switch is off", out["hardware_note"])
         self.assertEqual(self.sm._with_hardware_tdp('{"now": {}}', {}, read=lambda: None), '{"now": {}}')
+
+    def test_tdp_on_the_legions_client_settings(self):
+        """test11: on the Legion the values are in settingsStore.m_ClientSettings, written by SetClientSetting."""
+        res = self.run_js("legiontdp", self.expr("get_performance", {"_tdp_by_settings": True}))
+        self.assertEqual((res["r"]["tdp"]["enabled"], res["r"]["tdp"]["watts"]), (True, 11))
+        res = self.run_js("legiontdp", self.expr("set_performance", {"tdp_watts": 12, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 500}))
+        self.assertIn(["client", "steamos_tdp_limit", 12], res["calls"])
+        self.assertEqual((res["r"]["now"]["tdp_watts"], res["r"]["now"]["tdp_enabled"]), (12, True))
+
+    def test_deck_context_reads_steams_tdp_switch(self):
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn("tdpContext(p)", src)
+        self.assertIn("ss?.m_ClientSettings || ss?.clientSettings || ss?.settings", src)
 
     def test_tdp_profile_route_without_settings_keys(self):
         res = self.run_js("global", self.expr("set_performance", {"tdp_enabled": True, "_wait_ms": 300}))
