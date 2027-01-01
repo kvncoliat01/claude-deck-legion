@@ -3,6 +3,9 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.17
+- Report uploads: when you save the token from your phone, the Report uploads window on the handheld closes by itself and says "Report token saved". Before, it stayed open with the old status until you closed and reopened it.
+
 ## v1.0.16
 - Teach the FPS slider now works when the slider doesn't go through the settings call v1.0.15 watched (on the Legion Go S it saw nothing while the slider set the real cap to 43). For 30 seconds it watches every Steam page, the Quick Access menu's included: performance calls, the performance store's setters and its settings. Any number you set counts, not only 43. If it still sees nothing, it says what it watched and saves a log in `~/.local/share/claude-deck/teach-slider.json`.
 - Teaching stays one-time: what Claude learns is saved in your home folder (`~/.local/share/claude-deck/fps-slider.json`), which plugin updates don't touch. If Steam stops taking the saved setting (a Steam update may have moved it), Claude says so and asks you to teach the slider again.

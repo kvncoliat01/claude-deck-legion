@@ -581,10 +581,24 @@ async function reportUploads() {
       </div>
     );
   };
+  // A token saved from the phone page: close this window and say so (v1.0.17).
+  const onDrop = (e: { phase?: string; ok?: boolean; error?: string }) => {
+    if (e?.phase !== "done") return;
+    if (e.ok) {
+      removeEventListener("claude_token_drop", onDrop as any);
+      modal.Close();
+      toaster.toast({ title: "Report token saved", body: "Uploads are on. Send report uploads to your private reports repo now." });
+    } else {
+      toaster.toast({ title: "Token not saved", body: e.error ?? "That didn't look like a GitHub token. Try again from Report uploads." });
+    }
+  };
+  addEventListener("claude_token_drop", onDrop as any);
   const modal = showModal(
     <ModalRoot onCancel={() => modal.Close()} onEscKeypress={() => modal.Close()}>
       <Body />
     </ModalRoot>,
+    undefined,
+    { fnOnClose: () => removeEventListener("claude_token_drop", onDrop as any) } as any,
   );
 }
 
