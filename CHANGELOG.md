@@ -5,6 +5,7 @@ support. Downloads are in the [updates folder](updates/).
 
 ## v1.0.17
 - Report uploads: when you save the token from your phone, the Report uploads window on the handheld closes by itself and says "Report token saved". Before, it stayed open with the old status until you closed and reopened it.
+- Teach the FPS slider also watches the store's raw state (`m_msgState`), where the Legion Go S report showed the frame limit living.
 
 ## v1.0.16
 - Teach the FPS slider now works when the slider doesn't go through the settings call v1.0.15 watched (on the Legion Go S it saw nothing while the slider set the real cap to 43). For 30 seconds it watches every Steam page, the Quick Access menu's included: performance calls, the performance store's setters and its settings. Any number you set counts, not only 43. If it still sees nothing, it says what it watched and saves a log in `~/.local/share/claude-deck/teach-slider.json`.

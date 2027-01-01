@@ -597,7 +597,7 @@ const flat = (o, pre, out, d) => {
 const snap = () => {
   const out = {};
   if (!store) return out;
-  for (const k of ["msgSettingsPerApp", "msgSettingsGlobal", "msgState", "msgLimits", "msgSettings"]) {
+  for (const k of ["msgSettingsPerApp", "msgSettingsGlobal", "msgState", "msgLimits", "msgSettings", "m_msgState", "m_msgSettings"]) {
     let v; try { v = store[k]; } catch { continue; }
     if (!v) continue;
     let o; try { o = typeof v.toObject === "function" ? v.toObject() : JSON.parse(JSON.stringify(v)); } catch { continue; }
