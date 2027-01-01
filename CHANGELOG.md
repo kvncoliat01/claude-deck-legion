@@ -3,6 +3,9 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.18
+- Teach the FPS slider, third try. On the Legion Go S the slider changed the game's FPS while Steam's performance settings, its state updates and gamescope's property all stayed at 60, so none of v1.0.17's watchers saw it. Teach now also reads what the Quick Access sliders show on screen (so it knows the number you picked, like 77) and watches every Steam client call, not only the performance ones. If one of them carries your number, Claude learns it and replays it with its own cap. If nothing does, the failure says what the slider showed, and Send report includes the on-screen slider values and every call seen, so the next fix can aim at the right place.
+
 ## v1.0.17
 - Report uploads: when you save the token from your phone, the Report uploads window on the handheld closes by itself and says "Report token saved". Before, it stayed open with the old status until you closed and reopened it.
 - Teach the FPS slider also watches the store's raw state (`m_msgState`), where the Legion Go S report showed the frame limit living. On the Legion, Steam's own slider calls can't be watched directly, so v1.0.16's teach saw only a state update and learned nothing. Now a frame limit that changes in the state is enough: Claude then moves the slider through Steam's own setter and checks the state reads back the new cap. The report also lists the numbers in Steam's state updates during teaching.

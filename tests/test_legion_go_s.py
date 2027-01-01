@@ -549,6 +549,30 @@ class TeachSliderEverywhere(unittest.TestCase):
         self.assertEqual(plan["call"], {"on": "SystemPerfStore", "method": "SetFPSLimit", "args": [False, 90]})
         self.assertEqual(plan["field"], "m_msgState.settings.per_app.fps_limit")
 
+    def test_learns_other_steamclient_call_from_slider_on_screen(self):
+        """v1.0.18: the slider changed the game's FPS with no Perf call and no store change."""
+        obs = {"pages": [
+            {"page": "QuickAccess_uid2", "calls": [], "changes": {}, "msgs": [],
+             "sliders_before": [{"label": "Framerate Limit 60", "value": 60}],
+             "sliders_after": [{"label": "Framerate Limit 77", "value": 77}]},
+            {"page": "SharedJSContext", "store": True, "msgs": [], "changes": {},
+             "calls": [{"on": "SteamClient.Apps", "method": "SetFrameLimit", "args": [1030300, 77]}]}]}
+        with self.tmp():
+            found = dt.learn_fps_slider_obs(obs, 43)
+            plan = dt.fps_slider_plan(90)
+        self.assertEqual(found["learned_with"], 77)
+        self.assertEqual(plan["call"], {"on": "SteamClient.Apps", "method": "SetFrameLimit", "args": [1030300, 90]})
+        self.assertEqual(plan["page"], "SharedJSContext")
+
+    def test_slider_seen_but_nothing_to_replay_says_so(self):
+        obs = {"pages": [{"page": "QuickAccess_uid2", "calls": [], "changes": {}, "msgs": [],
+                          "sliders_before": [{"label": "Framerate Limit", "value": 60}],
+                          "sliders_after": [{"label": "Framerate Limit", "value": 77}]}]}
+        with self.tmp():
+            with self.assertRaises(ValueError) as e:
+                dt.learn_fps_slider_obs(obs, 43)
+        self.assertIn("the slider showed 77", str(e.exception))
+
     def test_report_decodes_state_numbers(self):
         import base64
         b64 = base64.b64encode(dt.pb_encode([[1, 2, [[2, 2, [[3, 0, 43], [4, 0, 1]]]]]])).decode()

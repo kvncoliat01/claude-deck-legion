@@ -582,6 +582,43 @@ if (perf) for (const k of Object.keys(perf)) {
     else T.calls.push({ on: "SteamClient.System.Perf", method: n, args: prim(a), t: Date.now() });
   });
 }
+// v1.0.18: the Legion's slider changed the game's FPS with no Perf call and no store change, so
+// watch every SteamClient namespace too (setters only: Get/Register/Is calls are skipped).
+try {
+  if (w.SteamClient) for (const ns of Object.keys(SteamClient)) {
+    const o = SteamClient[ns];
+    if (!o || typeof o !== "object" || ns === "System") continue;
+    for (const k of Object.keys(o)) {
+      if (/^(Get|Register|Unregister|Is|Has|Browser|Log)/.test(k)) continue;
+      wrap(o, k, (n, a) => { if (T.calls.length < 400) T.calls.push({ on: "SteamClient." + ns, method: n, args: prim(a), t: Date.now() }); });
+    }
+  }
+  const sys = w.SteamClient && SteamClient.System;
+  if (sys) for (const k of Object.keys(sys)) {
+    const o = sys[k];
+    if (k === "Perf" || !o || typeof o !== "object") continue;
+    for (const m of Object.keys(o)) {
+      if (/^(Get|Register|Unregister|Is|Has)/.test(m)) continue;
+      wrap(o, m, (n, a) => { if (T.calls.length < 400) T.calls.push({ on: "SteamClient.System." + k, method: n, args: prim(a), t: Date.now() }); });
+    }
+  }
+} catch {}
+// What the Quick Access sliders show, read from the page itself.
+const sliders = () => {
+  const out = [];
+  try {
+    for (const el of document.querySelectorAll('[role="slider"], input[type="range"]')) {
+      const row = el.closest('[class*="Field"], [class*="field"], [class*="Row"], div') || el.parentElement;
+      const label = (el.getAttribute("aria-label") || (row && row.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      const val = el.getAttribute("aria-valuenow") ?? el.value ?? null;
+      out.push({ label, value: val == null ? null : Number(val) });
+      if (out.length >= 20) break;
+    }
+  } catch {}
+  return out;
+};
+T.sliders_before = sliders();
+T.sliders = sliders;
 const store = w.SystemPerfStore || null;
 if (store) {
   const names = new Set();
@@ -624,11 +661,12 @@ T.stop = () => {
   try { sub && sub.unregister && sub.unregister(); } catch {}
   try { delete w.__cdTeach; } catch {}
   return { msgs: T.msgs.slice(-20), calls: T.calls.slice(-60), changes: T.changes,
+    sliders_before: T.sliders_before, sliders_after: T.sliders(),
     was: Object.fromEntries(Object.keys(T.changes).map(k => [k, T.before[k]])),
     states: T.states, notices: T.notices, store: !!store, perf: !!perf, hooked: T.undo.length };
 };
 w.__cdTeach = T;
-return { store: !!store, perf: !!perf, hooked: T.undo.length };
+return { store: !!store, perf: !!perf, hooked: T.undo.length, sliders: T.sliders_before.length };
 })()"""
 
 TEACH_STOP_JS = "(() => window.__cdTeach ? window.__cdTeach.stop() : null)()"
@@ -643,7 +681,7 @@ async def teach_slider(seconds=30):
         for t in tabs:
             try:
                 r = await asyncio.wait_for(_evaluate(s, t["webSocketDebuggerUrl"], TEACH_START_JS), 5)
-                if r and (r.get("perf") or r.get("store")):
+                if r and (r.get("perf") or r.get("store") or r.get("sliders")):
                     watched.append(t)
             except Exception:
                 continue
@@ -674,7 +712,11 @@ SLIDER_REPLAY_JS = r"""
 const P = ARGS.plan, did = [];
 let seen = 0, sub = null;
 try { sub = SteamClient.System.Perf.RegisterForStateChanges(() => { seen++; }); } catch {}
-const objOf = on => on === "SystemPerfStore" ? window.SystemPerfStore : (SteamClient.System && SteamClient.System.Perf);
+const objOf = on => {
+  if (on === "SystemPerfStore") return window.SystemPerfStore;
+  if (on && on.startsWith("SteamClient.")) return on.split(".").slice(1).reduce((o, k) => o && o[k], SteamClient);
+  return SteamClient.System && SteamClient.System.Perf;
+};
 const readField = path => {
   if (!path) return undefined;
   const [top, ...rest] = path.split(".");

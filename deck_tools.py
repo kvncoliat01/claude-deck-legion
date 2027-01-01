@@ -241,6 +241,14 @@ def learn_fps_slider_obs(obs, target=43):
         for k, v in (pg.get("changes") or {}).items():
             if FPS_WORDS.search(k.split(".")[-1]) and isinstance(v, (int, float)) and not isinstance(v, bool) and 5 <= v <= 240:
                 value = v
+    slider_seen = None
+    for pg in pages:
+        before = {x.get("label"): x.get("value") for x in pg.get("sliders_before") or []}
+        for x in pg.get("sliders_after") or []:
+            if FPS_WORDS.search(x.get("label") or "") and x.get("value") is not None and before.get(x.get("label")) != x.get("value"):
+                slider_seen = x.get("value")
+    if value is None and slider_seen is not None and 5 <= slider_seen <= 240:
+        value = int(slider_seen)
     if value is None:
         for pg in pages:
             for c in pg.get("calls") or []:
@@ -273,6 +281,12 @@ def learn_fps_slider_obs(obs, target=43):
             if idx and (c.get("on") == "SystemPerfStore" or "call" not in found):
                 found["call"] = {"on": c["on"], "method": m, "args": c["args"], "index": idx[-1]}
                 found["page"] = pg.get("page")
+        if "call" not in found and slider_seen is not None:
+            for c in pg.get("calls") or []:
+                idx = [i for i, n in _nums(c.get("args") or []) if n == value]
+                if idx and str(c.get("on", "")).startswith("SteamClient."):
+                    found["call"] = {"on": c["on"], "method": c["method"], "args": c["args"], "index": idx[-1]}
+                    found["page"] = pg.get("page")
         for k, v in (pg.get("changes") or {}).items():
             if v == value and FPS_WORDS.search(k.split(".")[-1]):
                 found["field"] = k
@@ -296,7 +310,7 @@ def learn_fps_slider_obs(obs, target=43):
         notices = sum(pg.get("notices") or 0 for pg in pages)
         raise ValueError(
             f"I watched {len(pages)} Steam page(s) for 30 seconds and saw no frame-limit change "
-            f"(Steam sent {notices} state update(s)) "
+            f"(Steam sent {notices} state update(s){', the slider showed ' + str(slider_seen) if slider_seen is not None else ''}) "
             f"({calls} performance calls, {len(msgs)} settings updates, {changes} changed settings). "
             "Start a game first, then tap Teach and move the Framerate Limit slider in Quick Access > Performance.")
     with open(FPS_SLIDER_FILE, "w") as f:
@@ -417,7 +431,8 @@ def build_report(version="", limit=30):
         teach = {"tabs": teach.get("tabs"), "gamescope": teach.get("gamescope"),
                  "pages": [{"page": p.get("page"), "calls": (p.get("calls") or [])[-15:], "changes": p.get("changes"),
                             "was": p.get("was"), "settings_updates": len(p.get("msgs") or []), "notices": p.get("notices"),
-                            "hooked": p.get("hooked"), "state_numbers": _state_numbers(p.get("states") or [])}
+                            "hooked": p.get("hooked"), "state_numbers": _state_numbers(p.get("states") or []),
+                            "sliders_before": p.get("sliders_before"), "sliders_after": p.get("sliders_after")}
                            for p in teach.get("pages") or []]}
     slider = load(FPS_SLIDER_FILE)
     if slider:
