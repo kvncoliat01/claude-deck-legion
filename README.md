@@ -70,7 +70,8 @@
   "handheld" instead of "Deck" off a Steam Deck.
 - Claude is told which handheld it's on, so its hardware advice fits the Go S.
 
-On a Steam Deck the plugin works as before.
+On a Steam Deck the plugin works as before. What changed in each version is in the
+[changelog](CHANGELOG.md).
 
 ---
 

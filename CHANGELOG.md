@@ -1,0 +1,36 @@
+# Changelog
+
+This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
+support. Downloads are in the [updates folder](updates/).
+
+## v1.0.5
+- Signing out clears the Session and Week usage, your account info and the phone link. They stay gone after you reopen the panel.
+- While signed out, the panel shows only the sign-in card, Theme, Show controller input and Check for updates. Everything else comes back after you sign in.
+
+## v1.0.4
+- The Update button goes away once that version is installed.
+- Pressing Update when you're already up to date checks again instead of showing "No update to install".
+- Check for updates reads GitHub's latest version directly, so a new release shows up right away.
+
+## v1.0.3
+- Refresh rate and TDP changes are checked against the Legion Go S's own limits, not the Steam Deck's.
+- The battery is found even if it isn't named like the Deck's, and the low-battery alert works either way.
+- Claude knows it's on a Legion Go S: its screen, TDP limits and buttons.
+
+## v1.0.2
+- Answers from hold to ask pop up over your game as a Steam notification, with no need to open the side panel.
+- New setting: Answer pop-up in games (caption, notification, or both).
+- Other pop-ups, like approval requests, now show during games too.
+
+## v1.0.1
+- New Sign out button in Settings. It asks you to confirm, signs Claude out and shows the sign-in screen again.
+
+## v1.0.0
+- First release of the fork, for the Lenovo Legion Go S on SteamOS.
+- Hold to ask (Y1 + Y2), dictation (Y1 + View) and Record new combo work with the Go S buttons.
+- Check for updates in the plugin's Settings; installs only after you confirm Decky's prompt.
+- Show controller input: live readout of the buttons the plugin sees.
+- Microphone: Bluetooth headset mic only while you hold the button, built-in mic otherwise.
+- Sign in from your phone with a second QR code.
+- Each game's chat is named after the game.
+- On a Steam Deck it works as before.
