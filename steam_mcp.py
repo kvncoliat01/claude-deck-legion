@@ -582,6 +582,23 @@ if (p) {
   out.store = { methods, fields, per_app: clone(p.msgSettingsPerApp), global: clone(p.msgSettingsGlobal),
                 limits: clone(p.msgLimits), state: clone(p.msgState) };
   try { const src = String(p.SetFPSLimit || ""); out.store.set_fps_limit_source = src.slice(0, 400); } catch {}
+  // Where the Quick Access slider's number might live: every key about FPS or frame rate, anywhere
+  // in the store (3 levels down) and in Steam's settings.
+  const hits = [];
+  const seen = new Set();
+  const walk = (o, path, d) => {
+    if (!o || typeof o !== "object" || d > 4 || seen.has(o) || hits.length > 80) return;
+    seen.add(o);
+    let keys = []; try { keys = Object.keys(o); } catch { return; }
+    for (const k of keys.slice(0, 200)) {
+      let v; try { v = o[k]; } catch { continue; }
+      if (/fps|frame|refresh_cycle|target/i.test(k) && (v == null || typeof v !== "object")) hits.push(path + "." + k + " = " + String(v));
+      if (v && typeof v === "object") walk(v, path + "." + k, d + 1);
+    }
+  };
+  try { walk(p, "store", 0); } catch {}
+  try { walk(window.settingsStore, "settingsStore", 0); } catch {}
+  out.fps_keys = hits;
 }
 try { const st = steamSettings(); out.settings = { steamos_tdp_limit_enabled: st.steamos_tdp_limit_enabled, steamos_tdp_limit: st.steamos_tdp_limit }; } catch {}
 return out;
@@ -816,8 +833,10 @@ def set_fps_limit(t, args):
         if re.search(r"isn't a cap Steam offers|too low|only available in Game Mode", store_error):
             return store_error, True
     before = deck_tools.gamescope_fps_limit()
-    note = ("An FPS cap only holds the frame rate down. If the game already runs below the cap "
-            "(for example 55 FPS with a 60 cap), it can't make it faster; pick a cap below what the game reaches.")
+    note = ("Sent to gamescope the way Steam's slider sends it, so the game should follow this cap now. Steam can "
+            "put its own slider value back when it re-applies its settings (for example when the Quick Access menu "
+            "opens), and the slider may still show its old number. If the game goes back to the old cap, run "
+            "perf_check while the slider shows that number.")
     # Route 1 for gamescope: the same override Steam sends (gamescopectl debug_set_fps_limit).
     via_ctl = False
     try:

@@ -346,6 +346,7 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertEqual(res["store_via"], "window.SystemPerfStore")
         self.assertIn("SetFPSLimit(2)", res["store"]["methods"])
         self.assertEqual(res["store"]["per_app"]["fps_limit"], 50)
+        self.assertIn("store.msgSettingsPerApp.fps_limit = 50", res["fps_keys"])
 
     def test_tools_run_where_decky_runs(self):
         # Two tabs share the name; only the second has Decky (and the Quick Access menu).
@@ -416,7 +417,7 @@ class GamescopeFpsCap(unittest.TestCase):
         self.assertFalse(err)
         r = json.loads(text)
         self.assertIn("gamescope override (as Steam sends it)", r["routes"])
-        self.assertIn("only holds the frame rate down", r["note"])
+        self.assertIn("the way Steam's slider sends it", r["note"])
 
     def test_gamescope_still_old(self):
         text, err, _ = self.run_with([57, 57])

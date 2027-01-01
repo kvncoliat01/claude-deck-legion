@@ -5,7 +5,8 @@ support. Downloads are in the [updates folder](updates/).
 
 ## v1.0.14
 - The FPS cap now also goes to gamescope the way Steam sends it: gamescope's app frame-rate override (the call behind the Quick Access slider, via `gamescopectl debug_set_fps_limit`). v1.0.13 only set gamescope's older GAMESCOPE_FPS_LIMIT property, which Steam's own override replaces whenever Steam re-applies its settings. The property is still set too, as a fallback and for reading back.
-- Claude now says plainly that an FPS cap is a maximum: if a game already runs below the cap (say 55 FPS with a 60 cap), the cap can't make it faster, so it suggests a lower cap.
+- Steam can put its own slider value back when it re-applies its settings, for example when the Quick Access menu opens. If the game goes back to the slider's number, Claude says so instead of blaming the game.
+- The Performance check now lists every FPS and frame-rate value it finds in Steam's settings, to find where the Quick Access slider keeps its number on this SteamOS.
 
 ## v1.0.13
 - Hold to ask and dictate now show a mic in the bottom-right corner of the screen, over the game, in place of the "Listening…" text bar:
