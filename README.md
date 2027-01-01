@@ -58,6 +58,11 @@
   right after (or after 10 minutes). It's plain http on your local network, so use it at home.
 - **Sign out** (Settings): asks first, stops Claude, signs Claude Code out (`claude auth logout`)
   and removes the plugin's saved long-lived token if you set one. The sign-in card comes back.
+- **Answer pop-up in games** (Settings): on the Legion Go S the in-game caption could stay hidden
+  behind the game until the Quick Access Menu opened. The answer now also goes out as a Steam
+  notification, which Steam draws over any game (*Caption and notification*, the Go S default).
+  *Caption only* and *Notification only* are there too; a Steam Deck keeps *Caption only*. Other
+  toasts (approvals, replies) also show again while you play.
 - Claude is told which handheld it's on, so its hardware advice fits the Go S.
 
 On a Steam Deck the plugin works as before.

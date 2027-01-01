@@ -27,6 +27,10 @@ MODELS = ("default", "opus", "fable", "sonnet", "haiku")
 THEMES = ("claude", "midnight", "tokyo", "minecraft", "steamos")
 VOICES = ("off", "voice", "always")
 MICS = ("auto", "builtin")
+# How a hold-to-ask answer shows over a game: the caption (drawn on Steam's notification layer),
+# a Steam notification (toast), or both. The Legion Go S defaults to both, because the caption
+# can stay hidden behind the game there until the Quick Access Menu opens.
+POPUPS = ("caption", "toast", "both")
 # Hold-to-talk and dictation chords: presets like "l4r4", "off", or recorded "m:<low>:<high>" masks.
 GAMES_DIR = os.path.join(HOME, ".local/share/claude-deck/games")  # per-game notes Claude keeps
 # This fork (Legion Go S support) checks its own public repo for updates: updates/latest.json
@@ -464,6 +468,7 @@ class Plugin:
         self.tts_code = False  # inside a code block (not spoken)
         self.speaker = deck_tools.Speaker()
         self.ptt, self.dictate = deck_tools.default_chords()
+        self.popup = None  # POPUPS, or None for this handheld's default
         self.mic = "auto"  # "auto": Bluetooth headset mic when connected, else built-in; "builtin"
         self.chats = {}  # session id -> {title, appid, game, updated}
         self.chat_meta = {}  # meta for the current chat until it has a session id
@@ -511,6 +516,7 @@ class Plugin:
             self.ptt = data.get("ptt") if ok(data.get("ptt")) else ptt
             self.dictate = data.get("dictate") if ok(data.get("dictate")) else dictate
             self.mic = data.get("mic") if data.get("mic") in MICS else "auto"
+            self.popup = data.get("popup") if data.get("popup") in POPUPS else None
             self.chats = data.get("chats", {})
             self.chat_meta = data.get("chat_meta", {})
             self.game_threads = data.get("game_threads", True)
@@ -524,7 +530,7 @@ class Plugin:
                        "mode": self.mode, "model": self.model, "theme": self.theme,
                        "voice": self.voice, "ptt": self.ptt,
                        "dictate": self.dictate, "chats": self.chats, "chat_meta": self.chat_meta,
-                       "game_threads": self.game_threads, "mic": self.mic}, f)
+                       "game_threads": self.game_threads, "mic": self.mic, "popup": self.popup}, f)
         os.replace(tmp, STATE_FILE)
 
     async def _push(self, kind, text, **extra):
@@ -550,7 +556,15 @@ class Plugin:
                 "remote_url": self.remote_url, "account": self.info.get("account"),
                 "device": deck_tools.device(), "device_name": deck_tools.device_name(),
                 "chord_presets": [{"id": i, "label": l} for i, l in deck_tools.PRESET_MENUS[deck_tools.device()]],
-                "shared_with_games": list(deck_tools.SHARED_WITH_GAMES)}
+                "shared_with_games": list(deck_tools.SHARED_WITH_GAMES),
+                "popup": self.popup or ("both" if deck_tools.device() == "legion_go_s" else "caption")}
+
+    async def set_popup(self, popup):
+        if popup not in POPUPS:
+            return False
+        self.popup = popup
+        self._save()
+        return True
 
     async def set_mic(self, mic):
         if mic not in MICS:

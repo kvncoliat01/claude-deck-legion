@@ -147,6 +147,8 @@ let dictateChord: Ptt = "l5r5";
 let pttLabel = "L4 + R4";
 let dictateLabel = "L5 + R5";
 let deviceName = "Steam Deck"; // the handheld the backend detected (Steam Deck or Legion Go S)
+let popup: "caption" | "toast" | "both" = "caption"; // how a hold-to-ask answer shows over a game
+let pttToasted = false; // the current hold-to-ask answer has been sent as a Steam notification
 let gameThreads = true;
 let chatGame: string | null = null;
 let remoteUrl: string | null = null;
@@ -180,23 +182,26 @@ function applyState(s: State) {
   dictateLabel = (s as any).dictate_label ?? dictateLabel;
   remoteUrl = s.remote_url ?? null;
   deviceName = (s as any).device_name ?? deviceName;
+  popup = (s as any).popup ?? popup;
   if (Array.isArray((s as any).chord_presets)) CHORD_PRESETS = (s as any).chord_presets;
   if (Array.isArray((s as any).shared_with_games)) SHARED_WITH_GAMES = new Set((s as any).shared_with_games);
 }
 
-function useStore() {
+/** `counts`: whether this view means the user is looking at Claude (so no toasts). The in-game
+ *  caption is always mounted, so it doesn't count; otherwise no toast would ever show. */
+function useStore(counts = true) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const f = () => setTick((t) => t + 1);
     subscribers.add(f);
-    viewers++;
+    if (counts) viewers++;
     getState().then((s) => {
       applyState(s);
       notify();
     });
     return () => {
       subscribers.delete(f);
-      viewers--;
+      if (counts) viewers--;
     };
   }, []);
 }
@@ -1123,10 +1128,13 @@ function onPtt(ev: { phase: string; text?: string; shot?: string | null }) {
   else if (ev.phase === "error") {
     pttError = ev.text || "Something went wrong";
     pttSet("error", 4000);
+    if (captionMaybeHidden()) toaster.toast({ title: "Claude", body: pttError });
   } else if (ev.phase === "heard" && ev.text) {
     pttQuestion = ev.text;
     pttFrom = history.length;
+    pttToasted = false;
     pttSet("thinking");
+    if (captionMaybeHidden()) toaster.toast({ title: "Claude is thinking", body: `“${ev.text.slice(0, 120)}”`, duration: 2500 } as any);
     const inGame = !!Router.MainRunningApp;
     send(ev.text, deckContext(), inGame ? ev.shot ?? null : null, true);
   }
@@ -1147,6 +1155,19 @@ function pttAnswer(): string {
 function pttTick() {
   if (ptt === "thinking" && (streaming || pttAnswer())) pttSet("answer");
   if ((ptt === "thinking" || ptt === "answer") && !running && history.length > pttFrom + 1) {
+    if (!pttToasted && captionMaybeHidden()) {
+      // The answer as a Steam notification too: Steam draws those over the game on every handheld.
+      pttToasted = true;
+      const text = pttAnswer() || history.slice(pttFrom).find((e) => e.kind === "error")?.text || "";
+      if (text)
+        toaster.toast({
+          title: "Claude",
+          body: text.length > 220 ? text.slice(0, 220).replace(/\s+\S*$/, "") + "…" : text,
+          icon: <Icon name="spark" size={20} stroke={2.4} color={themeById(theme).accent} />,
+          duration: Math.min(15000, Math.max(6000, text.split(/\s+/).length * 300)),
+          onClick: openChatFromToast,
+        } as any);
+    }
     if (ptt === "thinking") ptt = "answer";
     if (speaking) {
       if (pttHide) clearTimeout(pttHide);
@@ -1161,16 +1182,34 @@ function pttTick() {
 let useComposition: ((state: number, name: string) => void) | null | undefined;
 function compositionHook() {
   if (useComposition === undefined) {
-    try {
-      useComposition =
-        findModuleExport(
-          (e: any) => typeof e === "function" && /AddMinimumCompositionStateRequest/.test(e.toString()) && !e.toString().startsWith("class"),
-        ) ?? null;
-    } catch {
-      useComposition = null;
-    }
+    // Steam's hook that keeps its window composited over the running game. Newer Steam clients
+    // may word it differently, so try the original match, then a broader one.
+    const find = (re: RegExp) => {
+      try {
+        return (
+          findModuleExport((e: any) => {
+            if (typeof e !== "function") return false;
+            const src = e.toString();
+            return re.test(src) && !src.startsWith("class") && src.length < 2000;
+          }) ?? null
+        );
+      } catch {
+        return null;
+      }
+    };
+    useComposition = find(/AddMinimumCompositionStateRequest/) ?? find(/MinimumCompositionState/);
+    console.log(`[Claude] over-game caption hook ${useComposition ? "found" : "not found"}`);
   }
   return useComposition;
+}
+
+/** True when the caption might not be seen over the game, so the answer also goes out as a
+ *  Steam notification: the user picked that, or Steam's over-game hook wasn't found. */
+function captionMaybeHidden() {
+  const inGame = !!Router.MainRunningApp;
+  if (popup === "toast") return true;
+  if (popup === "both") return inGame;
+  return inGame && !compositionHook();
 }
 
 /** Asks Steam to draw its window over the running game (like a notification), without taking input. */
@@ -1181,9 +1220,11 @@ function OverGame() {
 }
 
 function Caption() {
-  useStore();
+  useStore(false);
   useEffect(pttTick);
   if (ptt === "idle") return null;
+  // "Notification only": keep just the Listening/Dictating bar, the answer goes out as a toast.
+  if (popup === "toast" && ptt !== "listening" && ptt !== "dictating") return null;
   const answer = ptt === "answer" ? pttAnswer() : "";
   const short = answer.length > 360 ? answer.slice(0, 360).replace(/\s+\S*$/, "") + "…" : answer;
   const needsYou = asks.length > 0 && (ptt === "thinking" || ptt === "answer");
@@ -1518,6 +1559,7 @@ async function recordChord(role: "ask" | "dictate") {
   notify();
 }
 
+const setPopupCall = callable<[popup: string], boolean>("set_popup");
 const micInUse = callable<[], { mic: string; label: string }>("mic_in_use");
 const setMicCall = callable<[mic: string], boolean>("set_mic");
 
@@ -1596,6 +1638,7 @@ function ControllerInput() {
                   : "no controller found"}
               </div>
               <div>Held now: {d.pressed || "nothing"}</div>
+              <div>Caption over games: {compositionHook() ? "Steam hook found" : "Steam hook not found"}</div>
               {d.error && <div style={{ color: v("warn") }}>{d.error}</div>}
               <div style={mono}>
                 {d.path ?? "-"} · {d.reports} reports · {d.words}
@@ -1848,6 +1891,25 @@ function Panel() {
         {hasVoice && (
           <PanelSectionRow>
             <MicSetting />
+          </PanelSectionRow>
+        )}
+        {hasVoice && (
+          <PanelSectionRow>
+            <DropdownItem
+              label="Answer pop-up in games"
+              description={`How a hold-to-ask answer shows while you play.${compositionHook() ? "" : " This Steam version may hide the caption, so a notification goes out too."}`}
+              rgOptions={[
+                { data: "both", label: "Caption and notification" },
+                { data: "caption", label: "Caption only" },
+                { data: "toast", label: "Notification only" },
+              ]}
+              selectedOption={popup}
+              onChange={(o) => {
+                popup = o.data;
+                setPopupCall(o.data);
+                notify();
+              }}
+            />
           </PanelSectionRow>
         )}
         <PanelSectionRow>
