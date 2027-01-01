@@ -1,6 +1,6 @@
 {
-  "version": "1.0.12",
-  "zip": "claude-deck-1.0.12.zip",
-  "sha256": "9f7b22cd9e852215516658116c0ea7c20e4ed774292371d05f37d6ac3d6f69c0",
-  "notes": "Version bump of v1.0.11: FPS cap and TDP changes count only once Steam confirms them, with an automatic fallback; any FPS cap from 10 with VRR on."
+  "version": "1.0.13",
+  "zip": "claude-deck-1.0.13.zip",
+  "sha256": "ef13873e7701777f0d84b263162dbc084081ea080a3cc36ccdcf70833495f98b",
+  "notes": "A mic in the bottom-right corner while hold to ask listens (Ready, Listening, Sending). The FPS cap now goes through gamescope's frame limiter, the cap the game actually gets, and is read back from it."
 }
