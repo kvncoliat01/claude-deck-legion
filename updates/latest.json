@@ -1,6 +1,6 @@
 {
-  "version": "1.0.19",
-  "zip": "claude-deck-1.0.19.zip",
-  "sha256": "42ceef5b4b16d655307ac3761b84f60eedf7335795917f8d9133181166bc4e76",
-  "notes": "Remote debug (SSH) switch works from Game Mode after a one-time line in Konsole, which lets your user start and stop SSH only."
+  "version": "1.0.20",
+  "zip": "claude-deck-1.0.20.zip",
+  "sha256": "4a9061fbec087a334fa91786ee5358bb4fab0ae9b37aa1e28967299175f53cd1",
+  "notes": "Teach the FPS slider learns the slider's own save, so Claude's FPS cap moves the slider too. SSH one-time setup is a short command, from your PC when SSH is on."
 }
