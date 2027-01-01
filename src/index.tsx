@@ -318,14 +318,6 @@ function openAskModal(ask: Ask) {
  *  Go S, so over a game the approval draws like the answer caption does (a global component with
  *  Steam's over-game hook), asking for controller input while it's up. */
 let overGameAsks: string[] = [];
-const askToasts = new Map<string, { dismiss?: () => void }>();
-function endAskToast(id: string) {
-  const t = askToasts.get(id);
-  askToasts.delete(id);
-  try {
-    t?.dismiss?.();
-  } catch {}
-}
 
 function AskOverGame() {
   useStore(false);
@@ -419,6 +411,54 @@ function showWaitingAsks(why: string) {
   if (shown) notify();
 }
 
+/** v1.0.21: over a game without Steam's over-game hook, the pop-up is only seen while a notification
+ *  keeps Steam's layer up. test5 kept one long notification, but it stayed in the corner after the
+ *  approval was answered (Kevin). Now one short notification is shown again every few seconds while any
+ *  over-game approval waits, one at a time, and it stops (and is dismissed) as soon as none is left. */
+let keepTimer: ReturnType<typeof setInterval> | null = null;
+let keepToast: { dismiss?: () => void } | null = null;
+let keepStarted = 0;
+const KEEP_MS = 4000, KEEP_MAX_MS = 180000;
+function waitingOverGame() {
+  return asks.some((a) => a.kind === "tool" && overGameAsks.includes(a.id));
+}
+function dropKeepToast() {
+  try {
+    keepToast?.dismiss?.();
+  } catch {}
+  keepToast = null;
+}
+function keepToastTick() {
+  if (!waitingOverGame() || !Router.MainRunningApp || Date.now() - keepStarted > KEEP_MAX_MS) {
+    stopKeepAlive(waitingOverGame() ? "3 minutes passed" : "no approval waiting");
+    return;
+  }
+  dropKeepToast();
+  keepToast = toaster.toast({
+    title: "Claude needs your OK",
+    body: "Hold Y1 and press A to allow, or Y1 and B to deny.",
+    icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
+    onClick: openChatFromToast,
+    duration: KEEP_MS + 800,
+    playSound: false,
+    showNewIndicator: false,
+  } as any) as any;
+}
+function startKeepAlive() {
+  if (keepTimer) return; // one notification for all waiting approvals, never stacked
+  keepStarted = Date.now();
+  logUi("approval notification kept up to hold the pop-up over the game");
+  keepToastTick();
+  keepTimer = setInterval(keepToastTick, KEEP_MS);
+}
+function stopKeepAlive(why: string) {
+  if (!keepTimer && !keepToast) return;
+  if (keepTimer) clearInterval(keepTimer);
+  keepTimer = null;
+  dropKeepToast();
+  logUi(`approval notification stopped: ${why}`);
+}
+
 function onAsk(ask: Ask) {
   asks = [...asks.filter((a) => a.id !== ask.id), ask];
   logUi(`approval ${ask.id.slice(-6)} arrived: ${ask.kind} ${ask.tool}, Claude views open ${viewers}, ${Router.MainRunningApp ? "game running" : "no game"}, pop-up setting ${askPopup ? "on" : "off"}`);
@@ -427,21 +467,14 @@ function onAsk(ask: Ask) {
   // is open, the pop-up waits until it closes (showWaitingAsks).
   const overGame = popAsk(ask, "new") && !!Router.MainRunningApp;
   if (!viewers || ptt !== "idle" || overGame) {
-    // Over a game without Steam's over-game hook, the pop-up is only seen while a notification keeps
-    // Steam's layer up (test4: the card went away after a few seconds). So that notification stays
-    // until the approval is answered (v1.0.21).
-    const hold = overGame && !compositionHook();
-    const t = toaster.toast({
-      title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
-      body: overGame ? "Hold Y1 and press A to allow, or Y1 and B to deny." : ask.kind === "question" ? ask.questions?.[0]?.question ?? "" : ask.title || ask.description || ask.summary,
-      icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
-      onClick: openChatFromToast,
-      ...(hold ? { duration: 180000, expiration: Date.now() + 180000, critical: true } : {}),
-    } as any);
-    if (hold) {
-      askToasts.set(ask.id, t);
-      logUi(`approval ${ask.id.slice(-6)}: notification kept up to hold the pop-up over the game`);
-    }
+    if (overGame && !compositionHook()) startKeepAlive();
+    else
+      toaster.toast({
+        title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
+        body: overGame ? "Hold Y1 and press A to allow, or Y1 and B to deny." : ask.kind === "question" ? ask.questions?.[0]?.question ?? "" : ask.title || ask.description || ask.summary,
+        icon: <Icon name="shield" size={20} color={themeById(theme).accent} />,
+        onClick: openChatFromToast,
+      });
   }
   notify();
 }
@@ -451,7 +484,7 @@ const handlers: [string, (x: any) => void][] = [
   ["claude_delta", (t: string) => ((streaming += t), (notice = ""), notify())],
   ["claude_status", (r: boolean) => ((running = r), r || ((streaming = ""), (notice = "")), notify())],
   ["claude_ask", onAsk],
-  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), (overGameAsks = overGameAsks.filter((x) => x !== id)), closeAskModal(id), endAskToast(id), logUi(`approval ${id.slice(-6)}: done, pop-up closed`), notify())],
+  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), (overGameAsks = overGameAsks.filter((x) => x !== id)), closeAskModal(id), waitingOverGame() || stopKeepAlive("answered"), logUi(`approval ${id.slice(-6)}: done, pop-up closed`), notify())],
   ["claude_usage", (u: Usage) => ((usage = u), notify())],
   ["claude_notice", (t: string) => ((notice = t), notify())],
   ["claude_mode", (m: Mode) => ((mode = m), notify())],
@@ -2608,6 +2641,7 @@ export default definePlugin(() => {
       routerHook.removeRoute(CHAT_ROUTE);
       routerHook.removeGlobalComponent("ClaudeCaption");
       routerHook.removeGlobalComponent("ClaudeAsk");
+      stopKeepAlive("Claude stopped");
       removeFonts();
       removeSignIn();
       removeSteamHooks();

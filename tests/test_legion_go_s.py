@@ -916,9 +916,10 @@ class BlockGameInput(unittest.TestCase):
     def test_notification_holds_card_without_hook(self):
         """test5: the card went away after a few seconds (only a notification kept Steam's layer up)."""
         src = open(os.path.join(ROOT, "src", "index.tsx")).read()
-        self.assertIn("const hold = overGame && !compositionHook();", src)
-        self.assertIn("duration: 180000", src)
-        self.assertIn("endAskToast(id)", src)
+        self.assertIn("if (overGame && !compositionHook()) startKeepAlive();", src)
+        self.assertIn('waitingOverGame() || stopKeepAlive("answered")', src)
+        self.assertIn('stopKeepAlive("Claude stopped")', src)
+        self.assertIn("if (keepTimer) return;", src)  # one notification, never stacked
 
     def test_unload_is_bounded(self):
         src = open(os.path.join(ROOT, "main.py")).read()
