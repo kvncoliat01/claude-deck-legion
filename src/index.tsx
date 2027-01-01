@@ -9,6 +9,7 @@ import {
 import {
   DialogButton,
   DropdownItem,
+  Field,
   Focusable,
   Menu,
   MenuItem,
@@ -544,27 +545,24 @@ async function continueOnPhone() {
 }
 
 const remoteDebugStatus = callable<[], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("remote_debug_status");
-const setRemoteDebug = callable<[on: boolean], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("set_remote_debug");
 
-/** Settings > Remote debug (SSH): testing only. Off by default; turning it off stops and disables sshd. */
+/** Settings > Remote debug (SSH), testing only (v1.0.19). The plugin doesn't run as root, so it can't
+ *  turn SSH on itself: it shows whether SSH is running, the address, and the Konsole steps. */
 function RemoteDebugRow() {
   const [st, setSt] = useState<{ on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>({});
-  useEffect(() => {
-    remoteDebugStatus().then(setSt, () => setSt({ error: "unavailable" }));
-  }, []);
-  const desc = st.error
-    ? `Not available: ${st.error}`
+  const refresh = () => remoteDebugStatus().then(setSt, () => setSt({ error: "unavailable" }));
+  useEffect(() => { refresh(); }, []);
+  const user = st.user ?? "deck";
+  const line = st.error
+    ? `Couldn't read SSH's status: ${st.error}`
     : st.on
-      ? `On. From your PC: ssh ${st.user ?? "deck"}@${st.ip ?? "this handheld's address"}.${st.has_password ? "" : " No password is set yet: in Desktop Mode, open Konsole and run passwd once."} Turn it off when you're done testing.`
-      : "For testing only. Opens SSH on your home network so a PC can watch Steam live. Off when you're done.";
+      ? `SSH is on. From your PC: ssh ${user}@${st.ip ?? "this handheld's address"}. When you're done testing, turn it off in Konsole with: sudo systemctl disable --now sshd`
+      : `SSH is off. For testing only, turn it on in Desktop Mode: open Konsole, ${st.has_password ? "" : "run passwd once to set a password, then "}run sudo systemctl enable --now sshd. Then come back here and tap Check again.`;
   return (
     <PanelSectionRow>
-      <ToggleField label="Remote debug (SSH)" description={desc} checked={!!st.on} disabled={!!st.error && st.error === "unavailable"}
-        onChange={async (on) => {
-          const r = await setRemoteDebug(on);
-          setSt(r);
-          if (r.error) toaster.toast({ title: "Remote debug", body: `Couldn't turn it ${on ? "on" : "off"}: ${r.error}` });
-        }} />
+      <Field label="Remote debug (SSH)" description={line} childrenLayout="below">
+        <DialogButton className="cd-btn" style={{ ...ghostBtn, padding: "0 14px" }} onClick={refresh}>Check again</DialogButton>
+      </Field>
     </PanelSectionRow>
   );
 }

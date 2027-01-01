@@ -668,9 +668,10 @@ class Plugin:
         except Exception as e:
             return {"error": str(e)}
 
-    # --- Settings > Remote debug (SSH), for testing (v1.0.18) -------------------------------------
-    # Turns SteamOS's own sshd on or off so a PC on the home network can watch Steam live. Off by
-    # default. Claude Deck never sets, reads or stores a password: the user sets one once with passwd.
+    # --- Settings > Remote debug (SSH), for testing (v1.0.19) -------------------------------------
+    # Shows whether SteamOS's own sshd is running and the handheld's address. The plugin doesn't run
+    # as root, so turning SSH on or off is the user's step in Konsole (v1.0.18's switch was refused).
+    # Claude Deck never sets, reads or stores a password.
     async def _run(self, *cmd, timeout=20):
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.PIPE, env=deck_tools.clean_env())
@@ -688,16 +689,6 @@ class Plugin:
         fields = pw.split()
         return {"on": active == "active", "enabled": enabled == "enabled", "ip": _lan_ip(), "user": user,
                 "has_password": len(fields) > 1 and fields[1] == "P"}
-
-    async def set_remote_debug(self, on):
-        try:
-            code, _, err = await self._run("systemctl", "enable" if on else "disable", "--now", "sshd")
-        except Exception as e:
-            return {"error": str(e)}
-        if code != 0:
-            return {"error": err.splitlines()[-1] if err else "systemctl failed"}
-        decky.logger.info("remote debug (sshd) turned %s", "on" if on else "off")
-        return await self.remote_debug_status()
 
     def _report_token(self):
         try:

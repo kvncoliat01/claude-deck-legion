@@ -3,6 +3,9 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.19
+- Remote debug (SSH) is now a status row instead of a switch. On the Legion Go S, v1.0.18's switch was refused ("Access is denied") because the plugin doesn't run as root, and it won't ask for root just for this. The row shows whether SSH is running and the address to connect to. When it's off, it shows the two Konsole steps (set a password once with `passwd`, then `sudo systemctl enable --now sshd`), and Check again updates it. When it's on, it shows how to turn it off.
+
 ## v1.0.18
 - Teach the FPS slider, third try. On the Legion Go S the slider changed the game's FPS while Steam's performance settings, its state updates and gamescope's property all stayed at 60, so none of v1.0.17's watchers saw it. Teach now also reads what the Quick Access sliders show on screen (so it knows the number you picked, like 77) and watches every Steam client call, not only the performance ones. If one of them carries your number, Claude learns it and replays it with its own cap. If nothing does, the failure says what the slider showed, and Send report includes the on-screen slider values and every call seen, so the next fix can aim at the right place.
 - Performance check moved lower in Settings, under Send report and Report uploads.
