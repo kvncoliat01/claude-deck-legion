@@ -146,6 +146,7 @@ let pttChord: Ptt = "l4r4";
 let dictateChord: Ptt = "l5r5";
 let pttLabel = "L4 + R4";
 let dictateLabel = "L5 + R5";
+let deviceName = "Steam Deck"; // the handheld the backend detected (Steam Deck or Legion Go S)
 let gameThreads = true;
 let chatGame: string | null = null;
 let remoteUrl: string | null = null;
@@ -178,6 +179,9 @@ function applyState(s: State) {
   chatGame = (s as any).chat_game ?? null;
   dictateLabel = (s as any).dictate_label ?? dictateLabel;
   remoteUrl = s.remote_url ?? null;
+  deviceName = (s as any).device_name ?? deviceName;
+  if (Array.isArray((s as any).chord_presets)) CHORD_PRESETS = (s as any).chord_presets;
+  if (Array.isArray((s as any).shared_with_games)) SHARED_WITH_GAMES = new Set((s as any).shared_with_games);
 }
 
 function useStore() {
@@ -1259,10 +1263,10 @@ function Caption() {
 // --- Steam integration: game pages, game sessions, screenshots ---------------------------------
 
 const GAME_PROMPTS: { icon: IconName; label: string; prompt: (name: string) => string }[] = [
-  { icon: "gauge", label: "Make it run better", prompt: (n) => `Make ${n} run as well as it can on this Deck: performance settings, Proton version and launch options. Check what's known about it first.` },
+  { icon: "gauge", label: "Make it run better", prompt: (n) => `Make ${n} run as well as it can on this ${deviceName}: performance settings, Proton version and launch options. Check what's known about it first.` },
   { icon: "alert", label: "Fix a problem", prompt: (n) => `${n} isn't working right. Ask me what's happening, then find out why and fix it.` },
-  { icon: "layers", label: "Mods and tweaks", prompt: (n) => `What are the best mods or tweaks for ${n} on the Steam Deck? Offer to set them up.` },
-  { icon: "question", label: "Is it worth playing?", prompt: (n) => `Should I play ${n}? Tell me what it's like, how long it is and how it runs on the Deck, in a few sentences.` },
+  { icon: "layers", label: "Mods and tweaks", prompt: (n) => `What are the best mods or tweaks for ${n} on the ${deviceName}? Offer to set them up.` },
+  { icon: "question", label: "Is it worth playing?", prompt: (n) => `Should I play ${n}? Tell me what it's like, how long it is and how it runs on the ${deviceName}, in a few sentences.` },
 ];
 
 function askAboutGame(appid: number, name: string, prompt: string) {
@@ -1463,7 +1467,8 @@ function Stack({ gap = 12, children, style }: { gap?: number; children: any; sty
   return <div style={{ display: "flex", flexDirection: "column", gap: `${gap}px`, width: "100%", boxSizing: "border-box", ...style }}>{children}</div>;
 }
 
-const CHORD_PRESETS: { id: string; label: string }[] = [
+/** Steam Deck defaults; the backend sends the list for the handheld it's on (Legion Go S: Y1/Y2). */
+let CHORD_PRESETS: { id: string; label: string }[] = [
   { id: "l4r4", label: "L4 + R4" },
   { id: "l5r5", label: "L5 + R5" },
   { id: "l4l5", label: "L4 + L5 (left side)" },
@@ -1478,7 +1483,7 @@ const CHORD_PRESETS: { id: string; label: string }[] = [
   { id: "off", label: "Off" },
 ];
 /** Presets that use buttons games also see (the back buttons are unbound in most games). */
-const SHARED_WITH_GAMES = new Set(["viewmenu", "l3r3", "pads"]);
+let SHARED_WITH_GAMES = new Set(["viewmenu", "l3r3", "pads"]);
 
 /** Ask the user to hold the buttons they want, and bind them. */
 async function recordChord(role: "ask" | "dictate") {
@@ -1511,6 +1516,98 @@ async function recordChord(role: "ask" | "dictate") {
     toaster.toast({ title: "Shortcut saved", body: `${role === "ask" ? "Ask Claude" : "Dictate"}: hold ${r.label}` });
   } else toaster.toast({ title: "Shortcut not changed", body: r.error ?? "Try again." });
   notify();
+}
+
+const micInUse = callable<[], { mic: string; label: string }>("mic_in_use");
+const setMicCall = callable<[mic: string], boolean>("set_mic");
+
+/** Microphone: the Bluetooth headset's mic when one is connected, else the built-in one. */
+function MicSetting() {
+  const [m, setM] = useState<{ mic: string; label: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => micInUse().then((r) => alive && setM(r)).catch(() => {});
+    load();
+    const t = setInterval(load, 5000); // headphones connect and disconnect while the panel is open
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  return (
+    <DropdownItem
+      label="Microphone"
+      description={`Mic in use: ${m?.label ?? "checking…"}`}
+      rgOptions={[
+        { data: "auto", label: "Headset mic when connected" },
+        { data: "builtin", label: "Built-in mic only" },
+      ]}
+      selectedOption={m?.mic ?? "auto"}
+      onChange={(o) => {
+        setM({ mic: o.data, label: "checking…" });
+        setMicCall(o.data).then(() => micInUse().then(setM)).catch(() => {});
+      }}
+    />
+  );
+}
+
+const controllerInput = callable<[], ControllerDebug>("controller_input");
+interface ControllerDebug {
+  device: string;
+  controller: string | null;
+  path: string | null;
+  error: string | null;
+  reports: number;
+  raw: string;
+  pressed: string;
+  words: string;
+}
+
+/** Shows what the plugin reads from the controller, live, so a button map can be checked. */
+function ControllerInput() {
+  const [open, setOpen] = useState(false);
+  const [d, setD] = useState<ControllerDebug | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const poll = () => controllerInput().then((r) => alive && setD(r)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 250);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [open]);
+  const mono = { fontFamily: "monospace", fontSize: "11px", color: v("dim"), wordBreak: "break-all" } as CSSProperties;
+  return (
+    <Focusable style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100%" }}>
+      <DialogButton className="cd-btn" style={{ ...ghostBtn, width: "100%", boxSizing: "border-box", padding: "0 14px" }} onClick={() => setOpen(!open)}>
+        <Icon name="gamepad" size={16} />
+        <span style={{ flex: 1, textAlign: "left" }}>{open ? "Hide controller input" : "Show controller input"}</span>
+      </DialogButton>
+      {open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "4px", padding: "8px 10px", borderRadius: v("r"), background: v("sunken"), fontSize: "12.5px" }}>
+          {!d && <div style={{ color: v("dim") }}>Reading…</div>}
+          {d && (
+            <>
+              <div>
+                {d.device} · {d.controller
+                  ? `reading ${({ steam_deck: "the Steam Deck controller", virtual_deck: "SteamOS's virtual controller", legion_go_s: "the Legion Go S controller" } as any)[d.controller] ?? d.controller}`
+                  : "no controller found"}
+              </div>
+              <div>Held now: {d.pressed || "nothing"}</div>
+              {d.error && <div style={{ color: v("warn") }}>{d.error}</div>}
+              <div style={mono}>
+                {d.path ?? "-"} · {d.reports} reports · {d.words}
+              </div>
+              <div style={mono}>{d.raw || "no report yet"}</div>
+              <div style={{ color: v("faint"), fontSize: "11.5px" }}>Press buttons and check the names. If one is wrong, a photo of this box helps fix it.</div>
+            </>
+          )}
+        </div>
+      )}
+    </Focusable>
+  );
 }
 
 function ChordSetting({ role }: { role: "ask" | "dictate" }) {
@@ -1748,6 +1845,14 @@ function Panel() {
             <ChordSetting role="dictate" />
           </PanelSectionRow>
         )}
+        {hasVoice && (
+          <PanelSectionRow>
+            <MicSetting />
+          </PanelSectionRow>
+        )}
+        <PanelSectionRow>
+          <ControllerInput />
+        </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
             label="A chat per game"
@@ -1795,7 +1900,7 @@ function Panel() {
               {usage.status === "rejected" && <div style={{ fontSize: "12px", color: v("err") }}>Limit reached. Claude is back after the reset.</div>}
             </div>
           )}
-          {pluginVersion() && <div style={{ fontSize: "11px", color: v("faint"), textAlign: "center" }}>Claude for Steam Deck v{pluginVersion()} · unofficial</div>}
+          {pluginVersion() && <div style={{ fontSize: "11px", color: v("faint"), textAlign: "center" }}>Claude for {deviceName} v{pluginVersion()} · unofficial · fork of Claude Deck by Ryan Reid</div>}
         </Stack>
       </PanelSection>
     </Root>

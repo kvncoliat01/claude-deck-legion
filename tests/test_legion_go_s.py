@@ -1,0 +1,352 @@
+"""Tests for the Legion Go S controller reader, mic choice and update check (no hardware needed).
+
+Run: python3 -m unittest discover -s tests
+"""
+import asyncio
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+import zipfile
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import deck_tools as dt  # noqa: E402
+
+
+def gos_report(b0=0, b1=0, b2=0, size=32):
+    r = bytearray(size)
+    r[0], r[1], r[2] = b0, b1, b2
+    return bytes(r)
+
+
+class GoSDecode(unittest.TestCase):
+    def test_paddles_are_l4_r4(self):
+        self.assertEqual(dt._go_s_decode(gos_report(b2=0x01)), (0, 0x200))  # Y1
+        self.assertEqual(dt._go_s_decode(gos_report(b2=0x02)), (0, 0x400))  # Y2
+        lo, hi = dt._go_s_decode(gos_report(b2=0x03))
+        self.assertEqual(dt.chord_masks("l4r4"), (lo, hi))
+
+    def test_every_button(self):
+        for byte, mask, word, bit, name in dt.GO_S_MAP:
+            b = [0, 0, 0]
+            b[byte] = mask
+            lo, hi = dt._go_s_decode(gos_report(*b))
+            self.assertEqual((hi if word else lo), bit, name)
+            self.assertEqual((lo if word else hi), 0, name)
+            self.assertEqual(dt.chord_label(f"m:{lo:x}:{hi:x}", "legion_go_s"), name)
+
+    def test_short_report_ignored(self):
+        self.assertIsNone(dt._go_s_decode(b"\x00" * 10))
+
+    def test_labels(self):
+        self.assertEqual(dt.chord_label("l4r4", "legion_go_s"), "Y1 + Y2")
+        self.assertEqual(dt.chord_label("l4view", "legion_go_s"), "Y1 + View")
+        self.assertEqual(dt.chord_label("l4r4", "steam_deck"), "L4 + R4")
+
+    def test_defaults_and_reach(self):
+        ask, dictate = dt.default_chords("legion_go_s")
+        self.assertTrue(dt.reachable(ask, "legion_go_s") and dt.reachable(dictate, "legion_go_s"))
+        self.assertNotEqual(dt.chord_masks(ask), dt.chord_masks(dictate))
+        self.assertFalse(dt.reachable("l5r5", "legion_go_s"))
+        self.assertTrue(dt.reachable("l5r5", "steam_deck"))
+        for pid, label in dt.PRESET_MENUS["legion_go_s"]:
+            self.assertTrue(pid == "off" or dt.reachable(pid, "legion_go_s"), pid)
+
+    def test_deck_unchanged(self):
+        r = bytearray(64)
+        r[0], r[2] = 0x01, 0x09
+        r[12:16] = (0x600).to_bytes(4, "little")
+        self.assertEqual(dt._deck_decode(bytes(r)), (0, 0x600))
+        self.assertIsNone(dt._deck_decode(gos_report()))
+
+
+class FindPad(unittest.TestCase):
+    def fake_sysfs(self, uevents):
+        tmp = tempfile.mkdtemp()
+        for name, text in uevents.items():
+            os.makedirs(os.path.join(tmp, name, "device"))
+            with open(os.path.join(tmp, name, "device/uevent"), "w") as f:
+                f.write(text)
+        real_glob = dt.glob.glob
+        return mock.patch.object(dt.glob, "glob", lambda pat: real_glob(os.path.join(tmp, "hidraw*"))
+                                 if pat.startswith("/sys/class/hidraw") else real_glob(pat))
+
+    def test_go_s_interface_6(self):
+        ue = {
+            "hidraw2": "HID_ID=0003:00001A86:0000E310\nHID_PHYS=usb-0000:c4:00.3-1/input2\n",
+            "hidraw6": "HID_ID=0003:00001A86:0000E310\nHID_PHYS=usb-0000:c4:00.3-1/input6\n",
+        }
+        with self.fake_sysfs(ue):
+            p = dt.find_pad()
+        self.assertEqual((p.kind, p.path), ("legion_go_s", "/dev/hidraw6"))
+
+    def test_dinput_mode(self):
+        with self.fake_sysfs({"hidraw3": "HID_ID=0003:00001A86:0000E311\nHID_PHYS=usb-x/input6\n"}):
+            self.assertEqual(dt.find_pad().kind, "legion_go_s")
+
+    def test_deck(self):
+        with self.fake_sysfs({"hidraw1": "HID_ID=0003:000028DE:00001205\nHID_PHYS=usb-x/input2\n"}):
+            self.assertEqual(dt.find_pad().kind, "steam_deck")
+
+    def test_inputplumber_virtual_deck_wins(self):
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "hidraw6", "device"))
+        with open(os.path.join(tmp, "hidraw6", "device/uevent"), "w") as f:
+            f.write("HID_ID=0003:00001A86:0000E310\nHID_PHYS=usb-x/input6\n")
+        target = os.path.join(tmp, "devices/virtual/misc/uhid/0003:28DE:12FF.0009")
+        os.makedirs(target)
+        with open(os.path.join(target, "uevent"), "w") as f:
+            f.write("HID_ID=0003:000028DE:000012FF\nHID_PHYS=\n")
+        os.makedirs(os.path.join(tmp, "hidraw9"))
+        os.symlink(target, os.path.join(tmp, "hidraw9", "device"))
+        pads = dt.find_pads(tmp)
+        self.assertEqual([(p.kind, p.path) for p in pads],
+                         [("virtual_deck", "/dev/hidraw9"), ("legion_go_s", "/dev/hidraw6")])
+
+    def test_none(self):
+        with self.fake_sysfs({"hidraw0": "HID_ID=0003:0000046D:0000C52B\nHID_PHYS=usb-x/input0\n"}):
+            self.assertIsNone(dt.find_pad())
+
+
+class Watcher(unittest.TestCase):
+    def test_chord_fires_on_go_s(self):
+        events = []
+
+        async def down(r):
+            events.append(("down", r))
+
+        async def up(r):
+            events.append(("up", r))
+
+        async def go():
+            w = dt.ChordWatcher(down, up)
+            w.pad = dt.Pad("legion_go_s", "/dev/null", dt._go_s_decode)
+            w.bindings = {"ask": "l4r4", "dictate": "l4view"}
+            await w._report(gos_report(b2=0x01))  # Y1 alone: nothing
+            await w._report(gos_report(b2=0x03))  # Y1 + Y2: ask
+            await w._report(gos_report())
+            await w._report(gos_report(b2=0x41))  # Y1 + View: dictate
+            await w._report(gos_report())
+            return w
+
+        w = asyncio.run(go())
+        self.assertEqual(events, [("down", "ask"), ("up", "ask"), ("down", "dictate"), ("up", "dictate")])
+        with mock.patch.object(dt, "_device", "legion_go_s"):
+            self.assertEqual(w.debug()["controller"], "legion_go_s")
+
+
+def pw_dump(headset_mic=False, a2dp_only=False):
+    objs = [{"id": 40, "type": "PipeWire:Interface:Node",
+             "info": {"props": {"media.class": "Audio/Source", "node.name": "alsa_input.pci-0000_c4_00.6.analog-stereo"}}}]
+    profiles = [{"index": 0, "name": "off", "available": "yes"}, {"index": 1, "name": "a2dp-sink", "available": "yes"}]
+    if not a2dp_only:
+        profiles += [{"index": 2, "name": "headset-head-unit-cvsd", "available": "yes"},
+                     {"index": 3, "name": "headset-head-unit", "available": "yes"}]
+    objs.append({"id": 77, "type": "PipeWire:Interface:Device",
+                 "info": {"props": {"device.api": "bluez5", "device.description": "My Buds"},
+                          "params": {"EnumProfile": profiles, "Profile": [{"index": 3 if headset_mic else 1}]}}})
+    if headset_mic:
+        objs.append({"id": 90, "type": "PipeWire:Interface:Node",
+                     "info": {"props": {"media.class": "Audio/Source", "device.api": "bluez5",
+                                        "node.name": "bluez_input.AA_BB.0"}}})
+    return objs
+
+
+class Mic(unittest.TestCase):
+    def test_pick(self):
+        self.assertIsNone(dt.bt_source(pw_dump()))
+        self.assertEqual(dt.bt_source(pw_dump(headset_mic=True)), "bluez_input.AA_BB.0")
+        self.assertEqual(dt.bt_headset_profile(pw_dump()), (77, 3, 1))
+        self.assertIsNone(dt.bt_headset_profile(pw_dump(a2dp_only=True)))
+
+    def run_pick(self, states, mic="auto"):
+        calls = []
+        it = iter(states)
+        last = [states[-1]]
+
+        async def objs():
+            try:
+                last[0] = next(it)
+            except StopIteration:
+                pass
+            return last[0]
+
+        async def run(*a, **k):
+            calls.append(a)
+            return 0, "", ""
+
+        r = dt.Recorder()
+        r.mic = mic
+        with mock.patch.object(dt, "pw_objects", objs), mock.patch.object(dt, "_run", run), \
+                mock.patch.object(dt.asyncio, "sleep", mock.AsyncMock()):
+            src = asyncio.run(r._pick_source())
+            restore = r.restore
+            asyncio.run(r._restore())
+        return src, restore, calls
+
+    def test_switches_profile_and_back(self):
+        src, restore, calls = self.run_pick([pw_dump(), pw_dump(headset_mic=True)])
+        self.assertEqual(src, "bluez_input.AA_BB.0")
+        self.assertEqual(restore, (77, 1))
+        self.assertEqual(calls, [("wpctl", "set-profile", "77", "3"), ("wpctl", "set-profile", "77", "1")])
+
+    def test_no_headset_uses_default(self):
+        objs = [o for o in pw_dump() if o["id"] != 77]
+        src, restore, calls = self.run_pick([objs])
+        self.assertIsNone(src)
+        self.assertEqual(calls, [])
+
+    def test_headset_mic_never_appears(self):
+        src, restore, calls = self.run_pick([pw_dump()])
+        self.assertIsNone(src)  # falls back to the built-in mic and switches the headset back
+        self.assertEqual(calls[-1], ("wpctl", "set-profile", "77", "1"))
+
+    def test_builtin_only(self):
+        src, _, calls = self.run_pick([pw_dump(headset_mic=True)], mic="builtin")
+        self.assertIsNone(src)
+        self.assertEqual(calls, [])
+
+
+class Update(unittest.TestCase):
+    def setUp(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR = ROOT
+        fake.DECKY_USER_HOME = tempfile.mkdtemp()
+        fake.DECKY_PLUGIN_SETTINGS_DIR = tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.main = main
+
+    def zip_file(self, name="Claude", folder="claude-deck"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(f"{folder}/plugin.json", json.dumps({"name": name}))
+            z.writestr(f"{folder}/main.py", "")
+        path = os.path.join(tempfile.mkdtemp(), "claude-deck.zip")
+        with open(path, "wb") as f:
+            f.write(buf.getvalue())
+        return path
+
+    def test_versions(self):
+        v = self.main._version_tuple
+        self.assertGreater(v("1.0.1"), v("1.0.0"))
+        self.assertGreater(v("v1.1.0"), v("0.9.1"))
+
+    def test_fetch_checks_zip(self):
+        path, digest = self.main._fetch_update("file://" + self.zip_file())
+        self.assertTrue(path.endswith("claude-deck.zip") and len(digest) == 64)
+        with self.assertRaises(RuntimeError):
+            self.main._fetch_update("file://" + self.zip_file(name="Other"))
+        with self.assertRaises(RuntimeError):
+            self.main._fetch_update("file://" + self.zip_file(folder="else"))
+
+    def test_update_flow(self):
+        p = self.main.Plugin()
+        rel = {"tag_name": "v9.0.0", "body": "notes", "assets": [{"name": "claude-deck.zip", "digest": "sha256:" + "0" * 64,
+               "browser_download_url": f"https://github.com/{self.main.REPO}/releases/download/v9.0.0/claude-deck.zip"}]}
+        with mock.patch.object(self.main.Plugin, "_latest_release", lambda self, api=None: rel):
+            u = asyncio.run(p.check_update())
+        self.assertTrue(u["update"])
+        with mock.patch.object(self.main, "_fetch_update", lambda url: ("/tmp/x.zip", "1" * 64)):
+            r = asyncio.run(p.download_update())
+        self.assertIn("checksum", r["error"])  # a mismatched download is never offered to Decky
+        p.update_offer["sha256"] = "1" * 64
+        with mock.patch.object(self.main, "_fetch_update", lambda url: ("/tmp/x.zip", "1" * 64)):
+            r = asyncio.run(p.download_update())
+        self.assertEqual(r["path"], "file:///tmp/x.zip")
+        p.update_offer["url"] = "https://example.com/evil.zip"
+        self.assertIn("error", asyncio.run(p.download_update()))
+
+
+class CodeDropPage(Update):
+    def test_one_code_then_closed(self):
+        import urllib.request
+        import urllib.error
+        got = []
+
+        async def submit(code):
+            got.append(code)
+            return {"ok": True}
+
+        async def emit(*a):
+            pass
+
+        self.main.decky.emit = emit
+
+        async def go():
+            d = self.main.CodeDrop(submit)
+            with mock.patch.object(self.main, "_lan_ip", lambda: "127.0.0.1"):
+                url = await d.start()
+            base = url.rsplit("/", 1)[0]
+
+            def req(u, data=None):
+                try:
+                    with urllib.request.urlopen(u, data=data, timeout=5) as r:
+                        return r.status, r.read().decode()
+                except urllib.error.HTTPError as e:
+                    return e.code, ""
+            loop = asyncio.get_running_loop()
+            wrong = await loop.run_in_executor(None, req, base + "/nope")
+            page = await loop.run_in_executor(None, req, url)
+            sent = await loop.run_in_executor(None, req, url, b"code=abc%23123")
+            await asyncio.sleep(0.05)
+            closed = d.server is None
+            return wrong, page, sent, closed
+
+        wrong, page, sent, closed = asyncio.run(go())
+        self.assertEqual(wrong[0], 404)
+        self.assertEqual(page[0], 200)
+        self.assertIn("Paste the code", page[1])
+        self.assertIn("Signed in", sent[1])
+        self.assertEqual(got, ["abc#123"])
+        self.assertTrue(closed)
+
+    def test_guessing_closes_it(self):
+        async def go():
+            d = self.main.CodeDrop(None)
+            with mock.patch.object(self.main, "_lan_ip", lambda: "127.0.0.1"):
+                url = await d.start()
+            base = url.rsplit("/", 1)[0]
+            import urllib.request
+            for i in range(5):
+                try:
+                    await asyncio.get_running_loop().run_in_executor(None, lambda: urllib.request.urlopen(base + f"/x{i}", timeout=5))
+                except Exception:
+                    pass
+            await asyncio.sleep(0.05)
+            return d.server
+
+        self.assertIsNone(asyncio.run(go()))
+
+
+class GameChatNames(Update):
+    def plugin(self, chats=None):
+        p = self.main.Plugin()
+        p.chats, p.chat_meta, p.session_id = dict(chats or {}), {}, "cur"
+        return p
+
+    def test_named_after_game(self):
+        p = self.plugin()
+        p._note_chat("where do I go next?", {"Running game": "Path of Exile 2 (appid 2694490)"})
+        self.assertEqual(p.chat_meta["title"], "Path of Exile 2")
+
+    def test_second_chat_gets_suffix(self):
+        p = self.plugin({"old": {"title": "Path of Exile 2", "appid": 2694490}})
+        p._note_chat("hi", {"Running game": "Path of Exile 2 (appid 2694490)"})
+        self.assertEqual(p.chat_meta["title"], "Path of Exile 2 (2)")
+
+    def test_no_game_keeps_question(self):
+        p = self.plugin()
+        p._note_chat("how much storage is left?", {})
+        self.assertEqual(p.chat_meta["title"], "how much storage is left?")
+
+
+if __name__ == "__main__":
+    unittest.main()

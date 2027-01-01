@@ -26,10 +26,17 @@ MODES = {"ask": "default", "edits": "acceptEdits", "plan": "plan", "auto": "auto
 MODELS = ("default", "opus", "fable", "sonnet", "haiku")
 THEMES = ("claude", "midnight", "tokyo", "minecraft", "steamos")
 VOICES = ("off", "voice", "always")
+MICS = ("auto", "builtin")
 # Hold-to-talk and dictation chords: presets like "l4r4", "off", or recorded "m:<low>:<high>" masks.
 GAMES_DIR = os.path.join(HOME, ".local/share/claude-deck/games")  # per-game notes Claude keeps
-REPO = "RyanWReid/claude-deck"
+# This fork (Legion Go S support) checks its own public releases for updates. The voice setup can
+# still fall back to the original project's release for the prebuilt whisper-cli.
+REPO = "kvncoliat01/claude-deck-legion"
+UPSTREAM_REPO = "RyanWReid/claude-deck"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+UPSTREAM_RELEASES_API = f"https://api.github.com/repos/{UPSTREAM_REPO}/releases/latest"
+UPDATE_ASSET = "claude-deck.zip"
+UPDATE_DIR = os.path.join(HOME, ".cache/claude-deck/update")
 VOICE_FILES = {  # what setup_voice downloads into ~/.local/share/claude-deck
     "piper": "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
     "voice": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
@@ -76,7 +83,7 @@ picking with the d-pad is much easier than typing.
 - Act directly instead of asking the user to run commands; there is no terminal in Game Mode.
 - Actions that change things may show the user an Approve/Deny card. If one is denied, accept it \
 and offer an alternative; don't retry the same thing. Some actions (sudo, unlocking the OS \
-partition, formatting disks) are blocked outright by Deck policy.
+partition, formatting disks) are blocked outright by plugin policy.
 - Use the `steam` MCP tools to manage games: list/launch/stop games, launch options, Proton \
 versions, performance (FPS limit, TDP, refresh rate). `steam_js` runs arbitrary JavaScript in \
 Steam's UI context (SteamClient, appStore, collectionStore, settingsStore...) for anything else.
@@ -162,6 +169,17 @@ def _tool_summary(name, inp):
 
 def _pretty_tool(name):
     return name.replace("mcp__steam__", "steam.")
+
+
+def _system_prompt():
+    """SYSTEM_PROMPT with the handheld it's really running on."""
+    name = deck_tools.device_name()
+    text = SYSTEM_PROMPT.replace("the user's Steam Deck", f"the user's {name}")
+    if deck_tools.device() == "legion_go_s":
+        text += ("\n- This handheld is a Lenovo Legion Go S running SteamOS, not a Steam Deck. When hardware "
+                 "matters (buttons, screen, performance, battery, mods, compatibility reports), give advice "
+                 "for the Legion Go S. Its two back paddles are Y1 (left) and Y2 (right).")
+    return text
 
 
 def _env():
@@ -250,6 +268,169 @@ async def _image_block(path):
     return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
 
 
+DROP_TIMEOUT = 600  # the phone page for the sign-in code closes after 10 minutes at most
+DROP_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Claude sign-in code</title><style>
+body{font-family:system-ui,sans-serif;background:#1A1918;color:#F5F4EF;margin:0;padding:24px;max-width:480px}
+h1{font-size:20px}p{color:#C2C0B6;line-height:1.5}textarea{width:100%;box-sizing:border-box;height:110px;font-size:16px;
+padding:10px;border-radius:10px;border:1px solid #555;background:#262624;color:#F5F4EF}
+button{margin-top:14px;width:100%;height:48px;font-size:17px;border:0;border-radius:10px;background:#D97757;color:#fff}
+</style></head><body><h1>{title}</h1><p>{text}</p>{form}</body></html>"""
+DROP_FORM = """<form method="post" autocomplete="off"><textarea name="code" placeholder="Paste the code here" autofocus
+spellcheck="false" autocapitalize="off"></textarea><button type="submit">Send to my handheld</button></form>"""
+
+
+def _lan_ip():
+    """This handheld's address on the local network, or None if it isn't a private (home) network."""
+    import ipaddress
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("192.0.2.1", 9))  # no packet is sent; this only picks the outgoing interface
+            ip = sk.getsockname()[0]
+    except OSError:
+        return None
+    a = ipaddress.ip_address(ip)
+    return ip if a.is_private and not a.is_loopback else None
+
+
+class CodeDrop:
+    """A one-page web server for pasting the Claude sign-in code from a phone on the same Wi-Fi.
+
+    It listens only on the handheld's home-network address, at a random port and a random
+    one-time path, takes one code, then stops. It also stops after DROP_TIMEOUT, after a few
+    wrong paths, or when sign-in ends. The code is passed straight to the sign-in and is
+    never logged or saved."""
+
+    def __init__(self, submit):
+        self.submit = submit  # async (code) -> {"ok": ...} or {"error": ...}
+        self.server = None
+        self.token = None
+        self.url = None
+        self.used = False
+        self.misses = 0
+        self.timer = None
+
+    async def start(self):
+        import secrets
+        ip = _lan_ip()
+        if not ip:
+            return None
+        self.token = secrets.token_urlsafe(18)
+        self.server = await asyncio.start_server(self._client, host=ip, port=0)
+        port = self.server.sockets[0].getsockname()[1]
+        self.url = f"http://{ip}:{port}/{self.token}"
+        self.timer = asyncio.get_running_loop().call_later(DROP_TIMEOUT, lambda: asyncio.ensure_future(self.stop()))
+        decky.logger.info("sign-in code page open on the local network (port %s)", port)
+        return self.url
+
+    async def stop(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        server, self.server = self.server, None
+        if server:
+            server.close()
+            decky.logger.info("sign-in code page closed")
+
+    @staticmethod
+    def _page(title, text, form=""):
+        import html
+        return DROP_PAGE.replace("{title}", html.escape(title)).replace("{text}", html.escape(text)).replace("{form}", form)
+
+    async def _client(self, reader, writer):
+        status, body = 404, self._page("Not found", "This page isn't here.")
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+            if len(head) > 8192:
+                raise ValueError("header too long")
+            lines = head.decode("latin-1").split("\r\n")
+            method, path = (lines[0].split(" ") + ["", ""])[:2]
+            headers = {k.strip().lower(): v.strip() for k, _, v in (ln.partition(":") for ln in lines[1:] if ln)}
+            import hmac
+            if not hmac.compare_digest(path.split("?")[0].encode(), f"/{self.token}".encode()):
+                if "favicon" not in path and "apple-touch-icon" not in path:  # phones ask for these
+                    self.misses += 1
+                if self.misses >= 5:  # someone is guessing: close the page
+                    asyncio.ensure_future(self.stop())
+            elif self.used:
+                status, body = 410, self._page("Already used", "This link has been used. Start sign-in again on your handheld for a new one.")
+            elif method == "GET":
+                status, body = 200, self._page("Sign in to Claude", "Paste the code Claude showed you after signing in, then tap Send.", DROP_FORM)
+            elif method == "POST":
+                n = int(headers.get("content-length") or 0)
+                if not 0 < n <= 4096:
+                    raise ValueError("bad length")
+                from urllib.parse import parse_qs
+                code = (parse_qs((await asyncio.wait_for(reader.readexactly(n), 10)).decode(errors="replace")).get("code") or [""])[0].strip()
+                if not code:
+                    status, body = 200, self._page("Sign in to Claude", "That was empty. Paste the code and tap Send.", DROP_FORM)
+                else:
+                    self.used = True
+                    await decky.emit("claude_login_drop", {"phase": "received"})
+                    r = await self.submit(code)
+                    code = None
+                    if r.get("ok"):
+                        status, body = 200, self._page("Signed in", "You're signed in on your handheld. You can close this page.")
+                    else:
+                        status, body = 200, self._page("That didn't work", "The code wasn't accepted. Start sign-in again on your handheld.")
+                    await decky.emit("claude_login_drop", {"phase": "done", **{k: r.get(k) for k in ("ok", "error", "plan")}})
+                    asyncio.ensure_future(self.stop())
+            else:
+                status = 405
+        except Exception:
+            status, body = 400, self._page("Something went wrong", "Try again.")
+        data = body.encode()
+        reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 410: "Gone"}[status]
+        try:
+            writer.write((f"HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n"
+                          f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                          "X-Frame-Options: DENY\r\nConnection: close\r\n\r\n").encode() + data)
+            await writer.drain()
+        finally:
+            writer.close()
+
+
+def _version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:4])
+
+
+def _update_error(e):
+    msg = str(e)
+    if "404" in msg:
+        return "No release has been published yet."
+    if "403" in msg or "429" in msg:
+        return "GitHub is limiting checks right now. Try again in a while."
+    return f"Couldn't reach GitHub: {msg}"
+
+
+def _fetch_update(url):
+    """Download a release zip into UPDATE_DIR, make sure it's this plugin, return (path, sha256)."""
+    import hashlib
+    import urllib.request
+    import zipfile
+    os.makedirs(UPDATE_DIR, exist_ok=True)
+    path, tmp = os.path.join(UPDATE_DIR, UPDATE_ASSET), os.path.join(UPDATE_DIR, UPDATE_ASSET + ".part")
+    h = hashlib.sha256()
+    req = urllib.request.Request(url, headers={"User-Agent": "claude-deck"})
+    with urllib.request.urlopen(req, timeout=60, context=_ssl()) as r, open(tmp, "wb") as f:
+        while chunk := r.read(1 << 16):
+            if f.tell() + len(chunk) > 50 << 20:
+                raise RuntimeError("the update file is unexpectedly large")
+            h.update(chunk)
+            f.write(chunk)
+    with zipfile.ZipFile(tmp) as z:
+        names = z.namelist()
+        if any(n.startswith("/") or ".." in n.split("/") for n in names):
+            raise RuntimeError("the update zip has unsafe paths")
+        if not all(n.startswith("claude-deck/") for n in names) or "claude-deck/plugin.json" not in names:
+            raise RuntimeError("the update zip isn't this plugin")
+        if json.loads(z.read("claude-deck/plugin.json")).get("name") != "Claude":
+            raise RuntimeError("the update zip is a different plugin")
+    os.replace(tmp, path)
+    return path, h.hexdigest()
+
+
 class Plugin:
     async def _main(self):
         self.proc = None
@@ -278,8 +459,8 @@ class Plugin:
         self.tts_on = False  # speaking this turn as it streams
         self.tts_code = False  # inside a code block (not spoken)
         self.speaker = deck_tools.Speaker()
-        self.ptt = "l4r4"
-        self.dictate = "l5r5"
+        self.ptt, self.dictate = deck_tools.default_chords()
+        self.mic = "auto"  # "auto": Bluetooth headset mic when connected, else built-in; "builtin"
         self.chats = {}  # session id -> {title, appid, game, updated}
         self.chat_meta = {}  # meta for the current chat until it has a session id
         self.game_threads = True  # questions asked in a game go to that game's own chat
@@ -290,8 +471,9 @@ class Plugin:
         self.ptt_t0 = 0
         self.ptt_shot = None
         self.remote_url = None
-        self.recorder = deck_tools.Recorder()
+        self.recorder = deck_tools.Recorder(log=decky.logger.info)
         self._load()
+        self.recorder.mic = self.mic
         self.chords = deck_tools.ChordWatcher(self._ptt_down, self._ptt_up, decky.logger.info)
         self._bind_chords()
         self.chords.start()
@@ -318,8 +500,13 @@ class Plugin:
             self.model = data.get("model", "default") if data.get("model") in MODELS else "default"
             self.theme = data.get("theme") if data.get("theme") in THEMES else "claude"
             self.voice = data.get("voice") if data.get("voice") in VOICES else "voice"
-            self.ptt = data.get("ptt") if deck_tools.valid_chord(data.get("ptt")) else "l4r4"
-            self.dictate = data.get("dictate") if deck_tools.valid_chord(data.get("dictate")) else "l5r5"
+            ptt, dictate = deck_tools.default_chords()
+            # A chord saved for buttons this handheld doesn't have (L5/R5 on a Legion Go S) goes back
+            # to this handheld's default, or it could never be pressed.
+            ok = lambda c: deck_tools.valid_chord(c) and deck_tools.reachable(c)  # noqa: E731
+            self.ptt = data.get("ptt") if ok(data.get("ptt")) else ptt
+            self.dictate = data.get("dictate") if ok(data.get("dictate")) else dictate
+            self.mic = data.get("mic") if data.get("mic") in MICS else "auto"
             self.chats = data.get("chats", {})
             self.chat_meta = data.get("chat_meta", {})
             self.game_threads = data.get("game_threads", True)
@@ -333,7 +520,7 @@ class Plugin:
                        "mode": self.mode, "model": self.model, "theme": self.theme,
                        "voice": self.voice, "ptt": self.ptt,
                        "dictate": self.dictate, "chats": self.chats, "chat_meta": self.chat_meta,
-                       "game_threads": self.game_threads}, f)
+                       "game_threads": self.game_threads, "mic": self.mic}, f)
         os.replace(tmp, STATE_FILE)
 
     async def _push(self, kind, text, **extra):
@@ -356,7 +543,25 @@ class Plugin:
                 "ptt": self.ptt, "dictate": self.dictate, "game_threads": self.game_threads,
                 "chat_title": self.chat_meta.get("title"), "chat_game": self.chat_meta.get("game"),
                 "ptt_label": deck_tools.chord_label(self.ptt), "dictate_label": deck_tools.chord_label(self.dictate),
-                "remote_url": self.remote_url, "account": self.info.get("account")}
+                "remote_url": self.remote_url, "account": self.info.get("account"),
+                "device": deck_tools.device(), "device_name": deck_tools.device_name(),
+                "chord_presets": [{"id": i, "label": l} for i, l in deck_tools.PRESET_MENUS[deck_tools.device()]],
+                "shared_with_games": list(deck_tools.SHARED_WITH_GAMES)}
+
+    async def set_mic(self, mic):
+        if mic not in MICS:
+            return False
+        self.mic = self.recorder.mic = mic
+        self._save()
+        return True
+
+    async def mic_in_use(self):
+        return {"mic": self.mic, "label": await self.recorder.mic_in_use()}
+
+    async def controller_input(self):
+        """Live view of what the controller reader sees (Settings > Controller input), so a
+        Legion Go S button map can be checked and sent back if something is off."""
+        return self.chords.debug()
 
     async def send(self, prompt, context=None, screenshot=None, spoken=False):
         """Post a message. If Claude is busy it is answered next, like a chat.
@@ -605,7 +810,14 @@ class Plugin:
                     break
                 deadline = min(deadline, loop.time() + 1.5)  # it may continue in the next chunk
         if url and not ended:
-            return {"url": url}
+            # Second QR: a one-time page on the home Wi-Fi where the phone can paste the code back.
+            drop_url = None
+            try:
+                self.code_drop = CodeDrop(self.login_finish)
+                drop_url = await self.code_drop.start()
+            except Exception as e:
+                decky.logger.warning("sign-in code page didn't start: %s", e)
+            return {"url": url, "drop_url": drop_url}
         log = _ANSI_RE.sub("", buf).strip()[-400:]
         decky.logger.warning("login_start: no sign-in link (%s)", log)
         await self._login_cancel()
@@ -613,6 +825,14 @@ class Plugin:
                 "log": log}
 
     async def login_finish(self, code):
+        try:
+            return await self._login_finish(code)
+        finally:
+            drop = getattr(self, "code_drop", None)
+            if drop:
+                await drop.stop()
+
+    async def _login_finish(self, code):
         p = getattr(self, "login_proc", None)
         if not p or p.returncode is not None:
             return {"error": "Sign-in expired. Start again."}
@@ -639,6 +859,9 @@ class Plugin:
         return {"error": "That code didn't work. Start again and paste the new code.", "log": log}
 
     async def _login_cancel(self):
+        drop = getattr(self, "code_drop", None)
+        if drop:
+            await drop.stop()
         p = getattr(self, "login_proc", None)
         if p and p.returncode is None:
             p.kill()
@@ -686,8 +909,15 @@ class Plugin:
             if not os.path.exists(deck_tools.WHISPER_MODEL):
                 await asyncio.to_thread(fetch, VOICE_FILES["whisper_model"], deck_tools.WHISPER_MODEL, "Downloading speech recognition")
             if not os.path.exists(deck_tools.WHISPER_BIN):
-                rel = await asyncio.to_thread(self._latest_release)
-                asset = next((a for a in rel.get("assets", []) if a.get("name") == "whisper-cli-linux-x86_64"), None)
+                asset = None
+                for api in (RELEASES_API, UPSTREAM_RELEASES_API):  # this fork first, then the original
+                    try:
+                        rel = await asyncio.to_thread(self._latest_release, api)
+                    except Exception:
+                        continue
+                    asset = next((a for a in rel.get("assets", []) if a.get("name") == "whisper-cli-linux-x86_64"), None)
+                    if asset:
+                        break
                 if not asset:
                     raise RuntimeError("whisper-cli isn't in the latest release; run scripts/setup-voice.sh to build it")
                 await asyncio.to_thread(fetch, asset["browser_download_url"], deck_tools.WHISPER_BIN, "Downloading the transcriber")
@@ -699,26 +929,47 @@ class Plugin:
             await decky.emit("claude_setup", {"step": f"Voice setup failed: {e}", "error": True, "done": True})
             return {"ok": False, "error": str(e)}
 
-    def _latest_release(self):
+    def _latest_release(self, api=RELEASES_API):
         import urllib.request
-        req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
-                                                            "User-Agent": "claude-deck"})
+        req = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": "claude-deck"})
         with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
             return json.load(r)
 
     async def check_update(self):
-        """The newest release if it's newer than what's installed."""
+        """The newest release of this fork if it's newer than what's installed. Public repo, no token."""
         try:
             rel = await asyncio.to_thread(self._latest_release)
         except Exception as e:
-            return {"error": str(e)}
+            return {"error": _update_error(e)}
         latest = (rel.get("tag_name") or "").lstrip("v")
         current = self._plugin_version() or "0"
-        asset = next((a for a in rel.get("assets", []) if a.get("name") == "claude-deck.zip"), None)
-        newer = asset and tuple(int(x) for x in re.findall(r"\d+", latest)[:3]) > tuple(
-            int(x) for x in re.findall(r"\d+", current)[:3])
-        return {"current": current, "latest": latest, "update": bool(newer),
-                "url": asset["browser_download_url"] if asset else None, "notes": (rel.get("body") or "")[:600]}
+        asset = next((a for a in rel.get("assets", []) if a.get("name") == UPDATE_ASSET), None)
+        newer = bool(asset) and _version_tuple(latest) > _version_tuple(current)
+        digest = (asset or {}).get("digest") or ""
+        self.update_offer = {"latest": latest, "url": asset["browser_download_url"],
+                             "sha256": digest[7:] if digest.startswith("sha256:") else None} if newer else None
+        return {"current": current, "latest": latest, "update": newer,
+                "url": asset["browser_download_url"] if asset else None, "notes": (rel.get("body") or "")[:600],
+                "checked": time.time()}
+
+    async def download_update(self):
+        """Download the release found by check_update and check it, then hand Decky a local file.
+        Decky then asks the user to confirm before it installs anything."""
+        offer = getattr(self, "update_offer", None)
+        if not offer:
+            return {"error": "No update to install. Check for updates first."}
+        url = offer["url"]
+        if not url.startswith(f"https://github.com/{REPO}/releases/download/"):
+            return {"error": "The update's download address isn't this plugin's GitHub release."}
+        try:
+            path, digest = await asyncio.to_thread(_fetch_update, url)
+        except Exception as e:
+            decky.logger.exception("download_update")
+            return {"error": _update_error(e)}
+        if offer.get("sha256") and offer["sha256"] != digest:
+            return {"error": "The downloaded update didn't match the release's checksum. Try again later."}
+        return {"path": "file://" + path, "sha256": digest, "version": offer["latest"]}
 
     # --- background jobs (transient systemd user units named claude-*) ------------
     async def list_jobs(self):
@@ -927,11 +1178,23 @@ class Plugin:
         meta.setdefault("title", next((e["text"][:70] for e in self.history if e["kind"] == "user"), "Chat"))
 
     def _note_chat(self, prompt, context):
-        if not self.chat_meta.get("title"):
-            self.chat_meta["title"] = prompt[:70]
         m = re.search(r"^(.*) \(appid (\d+)\)$", str((context or {}).get("Running game", "")))
         if m and not self.chat_meta.get("appid"):
-            self.chat_meta.update(game=m.group(1), appid=int(m.group(2)))
+            # A game's chat is named after the game, like a channel per game: "Path of Exile 2",
+            # then "Path of Exile 2 (2)" if that game already has a chat.
+            game, appid = m.group(1).strip(), int(m.group(2))
+            self.chat_meta.update(game=game, appid=appid, title=self._game_title(game, appid))
+        if not self.chat_meta.get("title"):
+            self.chat_meta["title"] = prompt[:70]
+
+    def _game_title(self, game, appid):
+        taken = {meta.get("title") for sid, meta in self.chats.items() if sid != self.session_id}
+        if game not in taken:
+            return game
+        n = 2
+        while f"{game} ({n})" in taken:
+            n += 1
+        return f"{game} ({n})"
 
     async def list_chats(self):
         cur = self.session_id
@@ -1020,8 +1283,8 @@ class Plugin:
                 "--permission-mode", MODES[self.mode], "--allow-dangerously-skip-permissions",
                 "--settings", json.dumps({"permissions": {"allow": SAFE_TOOLS, "deny": DENY_TOOLS}}),
                 "--mcp-config", MCP_CONFIG, "--strict-mcp-config",
-                "--system-prompt-snapshot", "off", "--append-system-prompt", SYSTEM_PROMPT,
-                "--name", "Steam Deck"]
+                "--system-prompt-snapshot", "off", "--append-system-prompt", _system_prompt(),
+                "--name", deck_tools.device_name()]
         if self.model != "default":
             args += ["--model", self.model]
         if self.session_id and not _transcript_exists(self.session_id):

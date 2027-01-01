@@ -29,7 +29,7 @@ interface Update {
 
 const setupStatus = callable<[], SetupStatus>("setup_status");
 const installClaude = callable<[], { ok: boolean; log: string }>("install_claude");
-const loginStart = callable<[], { url?: string; error?: string; log?: string }>("login_start");
+const loginStart = callable<[], { url?: string; drop_url?: string | null; error?: string; log?: string }>("login_start");
 const loginFinish = callable<[code: string], { ok?: boolean; error?: string; plan?: string; log?: string }>("login_finish");
 const setupVoice = callable<[], { ok: boolean; error?: string }>("setup_voice");
 const checkUpdate = callable<[], Update>("check_update");
@@ -100,6 +100,8 @@ function Check({ ok, label, detail, children }: { ok: boolean; label: string; de
 
 function SignIn({ onDone }: { onDone: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [dropUrl, setDropUrl] = useState<string | null>(null);
+  const [phone, setPhone] = useState<"waiting" | "received" | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -107,12 +109,18 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     setUrl(null);
+    setDropUrl(null);
+    setPhone(null);
     setErr("");
     setLog("");
     setCode("");
     loginStart()
       .then((r) => {
-        if (r.url) setUrl(r.url);
+        if (r.url) {
+          setUrl(r.url);
+          setDropUrl(r.drop_url ?? null);
+          if (r.drop_url) setPhone("waiting");
+        }
         else {
           setErr(r.error ?? "Couldn't start sign-in");
           setLog(r.log ?? "");
@@ -120,6 +128,27 @@ function SignIn({ onDone }: { onDone: () => void }) {
       })
       .catch((e) => setErr(`Couldn't start sign-in: ${e}`));
   }, [attempt]);
+  // The code pasted on the phone page (second QR) arrives here, already checked by the backend.
+  useEffect(() => {
+    const onDrop = (e: { phase: string; ok?: boolean; error?: string; plan?: string }) => {
+      if (e.phase === "received") setPhone("received");
+      else if (e.phase === "done") {
+        setPhone(null);
+        setDropUrl(null);
+        if (e.ok) {
+          toaster.toast({ title: "Signed in to Claude", body: e.plan ? `Plan: ${e.plan}` : "You're all set." });
+          onDone();
+        } else {
+          setUrl(null);
+          setErr(e.error ?? "That code didn't work. Try again.");
+        }
+      }
+    };
+    addEventListener("claude_login_drop", onDrop);
+    return () => {
+      removeEventListener("claude_login_drop", onDrop);
+    };
+  }, []);
   const submit = async () => {
     setBusy(true);
     const r = await loginFinish(code).catch((e) => ({ error: String(e) }) as { ok?: boolean; error?: string; plan?: string; log?: string });
@@ -149,12 +178,23 @@ function SignIn({ onDone }: { onDone: () => void }) {
     );
   if (!url) return <div style={{ fontSize: "12.5px", color: v("dim") }}>Getting a sign-in link…</div>;
   const qr = qrDataUrl(url);
+  const dropQr = dropUrl ? qrDataUrl(dropUrl) : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "10px", borderRadius: v("r-sm"), background: v("sunken") }}>
       <div style={{ fontSize: "12.5px", color: v("body"), lineHeight: 1.45 }}>
         Scan with your phone (or open it here), sign in, then paste the code it shows you.
       </div>
       {qr && <img src={qr} style={{ width: "150px", height: "150px", alignSelf: "center", background: "#fff", borderRadius: "8px", padding: "4px", imageRendering: "pixelated" }} />}
+      {dropQr && (
+        <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          <img src={dropQr} style={{ width: "96px", height: "96px", background: "#fff", borderRadius: "8px", padding: "4px", imageRendering: "pixelated" }} />
+          <div style={{ fontSize: "12px", color: v("dim"), lineHeight: 1.45 }}>
+            {phone === "received"
+              ? "Got the code from your phone. Signing in…"
+              : "Then scan this one to paste the code on your phone instead of typing it here. Same Wi-Fi only; it closes after sign-in or 10 minutes."}
+          </div>
+        </div>
+      )}
       <TextField label="Code" value={code} onChange={(e) => setCode(e.target.value)} />
       {err && <div style={{ fontSize: "12px", color: v("warn") }}>{err}</div>}
       <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px" }}>
@@ -259,19 +299,57 @@ export function SetupCard() {
 }
 
 /** "Update to vX" row for Settings, when GitHub has a newer release. */
+const downloadUpdate = callable<[], { path?: string; sha256?: string; version?: string; error?: string }>("download_update");
+
+/** Settings > Check for updates: looks at this fork's GitHub releases, and installs a newer
+ *  version only after the user confirms in Decky's own "Update Claude?" prompt. */
 export function UpdateRow() {
   useSetup();
-  if (!update?.update || !update.url) return null;
-  const install = () =>
-    // Decky shows its own "Update Claude?" confirmation, downloads the release and reloads us.
-    (window as any).DeckyBackend.call("utilities/install_plugin", update!.url, "Claude", update!.latest, null, 2).catch((e: any) =>
+  const [busy, setBusy] = useState<"check" | "install" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const check = async () => {
+    setBusy("check");
+    setNote(null);
+    const u = await checkUpdate().catch((e) => ({ error: String(e) }) as Update);
+    checkedUpdate = Date.now();
+    update = u;
+    setBusy(null);
+    if (u.error) setNote(u.error);
+    else if (!u.update) setNote(`You're up to date (v${u.current}).`);
+    changed();
+  };
+  const install = async () => {
+    setBusy("install");
+    setNote("Downloading the update…");
+    const r = await downloadUpdate().catch((e) => ({ error: String(e) }) as { error: string; path?: string; sha256?: string; version?: string });
+    setBusy(null);
+    if (!r.path) {
+      setNote(r.error ?? "Download failed.");
+      return;
+    }
+    setNote(null);
+    // Decky shows its own "Update Claude?" confirmation; nothing is installed unless the user confirms.
+    (window as any).DeckyBackend.call("utilities/install_plugin", r.path, "Claude", r.version, r.sha256 ?? null, 2).catch((e: any) =>
       toaster.toast({ title: "Update failed", body: String(e) }),
     );
+  };
+  const has = !!(update?.update && update.url);
   return (
-    <DialogButton className="cd-btn" style={{ ...primaryBtn, width: "100%", boxSizing: "border-box", justifyContent: "center" }} onClick={install}>
-      <Icon name="download" size={16} />
-      Update to v{update.latest}
-    </DialogButton>
+    <Focusable style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100%" }}>
+      {has ? (
+        <DialogButton className="cd-btn" style={{ ...primaryBtn, width: "100%", boxSizing: "border-box", justifyContent: "center" }} onClick={install} disabled={!!busy}>
+          <Icon name="download" size={16} />
+          {busy === "install" ? "Downloading…" : `Update to v${update!.latest}`}
+        </DialogButton>
+      ) : (
+        <DialogButton className="cd-btn" style={{ ...ghostBtn, width: "100%", boxSizing: "border-box", justifyContent: "center" }} onClick={check} disabled={!!busy}>
+          <Icon name="download" size={16} />
+          {busy === "check" ? "Checking…" : "Check for updates"}
+        </DialogButton>
+      )}
+      {has && update?.notes && <div style={{ fontSize: "11.5px", color: v("dim"), whiteSpace: "pre-wrap", maxHeight: "90px", overflow: "hidden" }}>{update.notes}</div>}
+      {note && <div style={{ fontSize: "12px", color: v("dim"), textAlign: "center" }}>{note}</div>}
+    </Focusable>
   );
 }
 

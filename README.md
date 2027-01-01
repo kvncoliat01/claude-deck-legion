@@ -21,6 +21,46 @@
 
 ---
 
+> [!NOTE]
+> **This is a fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by
+> [Ryan Reid](https://github.com/RyanWReid), released under the MIT License.** All credit for the
+> plugin goes to the original project; the upstream commit history is kept here. This fork adds
+> support for the **Lenovo Legion Go S** on SteamOS and an in-panel update check. Please report
+> problems with these changes here, not to the original project.
+
+## What this fork changes
+
+- **Legion Go S controller.** Hold to ask, dictation and *Record new combo* read the Go S buttons.
+  The plugin reads SteamOS's virtual controller for the Go S (InputPlumber, USB `28DE:12FF`), and
+  falls back to the Go S controller itself (USB `1A86:E310`/`E311`, HID interface 6). The button
+  layouts come from [InputPlumber](https://github.com/ShadowBlip/InputPlumber)
+  (`src/drivers/legion_go_s`, `src/drivers/steam_deck`) and [hhd](https://github.com/hhd-dev/hhd)
+  (`hhd/device/legion_go/slim`). The idea of reading InputPlumber's virtual controller comes from
+  upstream pull request #1.
+- **Go S defaults.** Hold to ask is **Y1 + Y2** (both back paddles); dictation is **Y1 + View**. The
+  Go S has no L5/R5, so saved L5/R5 shortcuts go back to these defaults. The shortcut menu uses Go S
+  names (Y1, Y2, LB, RB, Legion).
+- **Show controller input** (Settings): a live readout of the buttons the plugin sees and the raw
+  report, for checking the button map.
+- **Microphone** (Settings): with Bluetooth headphones connected, the plugin records from the
+  headset's mic only while you hold the button, then switches the headphones straight back to
+  normal (A2DP) sound. Without a headset, or if the switch fails, it uses the built-in mic.
+  *Mic in use* shows which one it will pick.
+- **Check for updates** in the plugin's panel (Settings), reading this fork's public GitHub
+  releases. An update installs only after you confirm Decky's *Update Claude?* prompt.
+- **Chats named after the game.** A game's chat is called by the game's name (for example
+  *Path of Exile 2*, then *Path of Exile 2 (2)*), like one channel per game. Chats outside a game
+  keep their first question as the title.
+- **Sign in from your phone.** The sign-in card shows a second QR code. It opens a one-time page on
+  your home Wi-Fi where you paste the sign-in code on your phone instead of typing it on the
+  handheld. The page only runs while sign-in waits for the code, accepts one code, and closes
+  right after (or after 10 minutes). It's plain http on your local network, so use it at home.
+- Claude is told which handheld it's on, so its hardware advice fits the Go S.
+
+On a Steam Deck the plugin works as before.
+
+---
+
 You're forty minutes into a boss fight, or lost in a modpack, or your game just crashed on launch.
 Normally that means pausing, pulling out your phone, searching, and squinting at a wiki.
 
@@ -173,7 +213,7 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
 
 | | |
 |---|---|
-| A Steam Deck (LCD or OLED) | in Game Mode |
+| A Steam Deck (LCD or OLED) or a Lenovo Legion Go S with SteamOS | in Game Mode |
 | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 3.2.8+ | the plugin loader |
 | A Claude account | Pro or Max subscription (or an API key) |
 
@@ -188,7 +228,8 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
    - **Sign in** (scan a QR code with your phone, paste the code back)
    - **Set up voice** (optional, about 250 MB: Piper, a voice, and the Whisper model)
 
-When a new version is released, an **Update** button appears in Settings.
+After the first install, updates come from the plugin itself: Settings › **Check for updates**, then
+confirm Decky's prompt. No zip or Developer mode needed again.
 
 > The official Decky store doesn't list AI plugins, so releases live here on GitHub.
 
@@ -323,11 +364,12 @@ rules (controller first, no emoji in the UI, safety rules live in `main.py`).
 
 ## Credits
 
-Built by [Ryan Reid](https://github.com/RyanWReid), with Claude. Standing on
+Built by [Ryan Reid](https://github.com/RyanWReid), with Claude
+([original project](https://github.com/RyanWReid/claude-deck)). Legion Go S fork: kvncoliat01, with Claude. Standing on
 [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader),
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Piper](https://github.com/rhasspy/piper),
 [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), and the Decky plugin community,
 especially the plugins that worked out how to read the controller and draw over games.
 
 <sub>Claude is a trademark of Anthropic, PBC. Steam and Steam Deck are trademarks of Valve Corporation.
-This project is not affiliated with or endorsed by either. Released under the [MIT License](LICENSE).</sub>
+Lenovo and Legion are trademarks of Lenovo. This project is not affiliated with or endorsed by any of them. Released under the [MIT License](LICENSE).</sub>

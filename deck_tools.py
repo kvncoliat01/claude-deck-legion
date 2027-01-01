@@ -8,7 +8,8 @@ import os
 import shutil
 import time
 
-HOME = os.path.expanduser("~deck")
+# Decky sets DECKY_USER_HOME for the plugin; SteamOS (Steam Deck and Legion Go S alike) uses "deck".
+HOME = os.environ.get("DECKY_USER_HOME") or os.path.expanduser("~deck")
 CACHE = os.path.join(HOME, ".cache/claude-deck")
 SHOTS = os.path.join(CACHE, "shots")
 WHISPER_DIR = os.path.join(HOME, ".local/share/claude-deck/whisper")
@@ -92,22 +93,157 @@ async def screenshot():
 
 # --- voice input ---------------------------------------------------------------------
 
+# --- microphone choice ---------------------------------------------------------------------
+# PipeWire (SteamOS) has no Bluetooth headset mic while the headphones play in A2DP (music quality).
+# The mic only exists in the headset profile (HFP/HSP), which also makes playback phone-call quality.
+# So with mic "auto", a recording from a connected Bluetooth headset switches it to the headset
+# profile for just that recording, then switches it back so game audio and spoken answers sound
+# normal again. Each recording looks again, so connecting or disconnecting mid-session just works.
+
+def _props(o):
+    return (o.get("info") or {}).get("props") or {}
+
+
+def _is_bt(props):
+    return props.get("device.api") == "bluez5" or str(props.get("node.name", "")).startswith("bluez_")
+
+
+def bt_source(objs):
+    """node.name of a Bluetooth headset microphone that exists right now, or None."""
+    for o in objs:
+        p = _props(o)
+        if o.get("type", "").endswith("Node") and p.get("media.class") == "Audio/Source" and _is_bt(p):
+            return p.get("node.name")
+    return None
+
+
+def _params(o, key):
+    return ((o.get("info") or {}).get("params") or {}).get(key) or []
+
+
+def bt_headset_profile(objs):
+    """(device id, headset profile index, current profile index) for a connected Bluetooth headset
+    that could give a mic by switching profile, or None. Prefers mSBC/LC3 (wideband) headset profiles."""
+    best = None
+    for o in objs:
+        p = _props(o)
+        if not (o.get("type", "").endswith("Device") and p.get("device.api") == "bluez5"):
+            continue
+        cur = next((x.get("index") for x in _params(o, "Profile")), None)
+        for prof in _params(o, "EnumProfile"):
+            name = str(prof.get("name", ""))
+            if prof.get("available") == "no" or not (name.startswith("headset-head-unit") or "hfp" in name or "hsp" in name):
+                continue
+            score = 2 if ("msbc" in name or "lc3" in name or name == "headset-head-unit") else 1
+            if best is None or score > best[0]:
+                best = (score, o.get("id"), prof.get("index"), cur)
+    return best[1:] if best else None
+
+
+async def pw_objects():
+    code, out, _ = await _run("pw-dump", timeout=10)
+    if code != 0:
+        return []
+    import json
+    try:
+        return json.loads(out)
+    except ValueError:
+        return []
+
+
 class Recorder:
-    def __init__(self):
+    def __init__(self, log=None):
         self.proc = None
         self.path = os.path.join(CACHE, "voice.wav")
+        self.mic = "auto"  # "auto": Bluetooth headset mic when one is connected; "builtin": default source
+        self.log = log
+        self.restore = None  # (device id, profile index) to switch back to after recording
+        self.source = None  # what the current recording uses, for the UI
 
     @property
     def active(self):
         return self.proc is not None and self.proc.returncode is None
 
+    async def _pick_source(self):
+        """The Bluetooth headset mic's node name (switching its profile if needed), or None for the
+        default source (the handheld's built-in mic)."""
+        if self.mic != "auto":
+            return None
+        try:
+            objs = await pw_objects()
+            name = bt_source(objs)
+            if name:
+                return name
+            hs = bt_headset_profile(objs)
+            if not hs or hs[1] is None:
+                return None
+            dev, idx, cur = hs
+            await _run("wpctl", "set-profile", str(dev), str(idx), timeout=10)
+            if cur is not None and cur != idx:
+                self.restore = (dev, cur)
+            for _ in range(20):  # the headset mic appears a moment after the switch
+                await asyncio.sleep(0.1)
+                name = bt_source(await pw_objects())
+                if name:
+                    return name
+        except Exception as e:
+            if self.log:
+                self.log(f"mic: Bluetooth headset check failed: {e}")
+        await self._restore()
+        return None
+
+    async def _restore(self):
+        r, self.restore = self.restore, None
+        if r:
+            try:
+                await _run("wpctl", "set-profile", str(r[0]), str(r[1]), timeout=10)
+            except Exception as e:
+                if self.log:
+                    self.log(f"mic: couldn't switch the headset back: {e}")
+
     async def start(self):
         if self.active:
             return
         os.makedirs(CACHE, exist_ok=True)
+        target = await self._pick_source()
+        self.source = target or "built-in"
+        if self.log:
+            self.log(f"mic: recording from {self.source}")
+        args = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"]
+        if target:
+            args += ["--target", target]
         self.proc = await asyncio.create_subprocess_exec(
-            "pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", self.path,
-            env=clean_env(), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            *args, self.path, env=clean_env(), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        if target:
+            # Never lose a question over the mic choice: if the headset mic won't record, use the default.
+            await asyncio.sleep(0.15)
+            if self.proc.returncode is not None:
+                if self.log:
+                    self.log("mic: headset mic failed to record; using the built-in mic")
+                await self._restore()
+                self.source = "built-in"
+                self.proc = await asyncio.create_subprocess_exec(
+                    *args[:-2], self.path, env=clean_env(), stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL)
+
+    async def mic_in_use(self):
+        """A short description of the mic the next recording will use, for the panel."""
+        if self.active and self.source and self.source != "built-in":
+            return "Bluetooth headset (recording now)"
+        if self.mic != "auto":
+            return "Built-in mic (Bluetooth headset mic is off)"
+        try:
+            objs = await pw_objects()
+        except Exception:
+            objs = []
+        for o in objs:
+            p = _props(o)
+            if o.get("type", "").endswith("Device") and p.get("device.api") == "bluez5":
+                name = p.get("device.description") or p.get("device.alias") or "Bluetooth headset"
+                if bt_source(objs) or bt_headset_profile(objs):
+                    return f"{name} (Bluetooth)"
+                return f"Built-in mic ({name} has no mic)"
+        return "Built-in mic"
 
     async def stop(self):
         """Stop recording and return the transcript."""
@@ -118,11 +254,14 @@ class Recorder:
     async def cancel(self):
         """Stop recording; returns whether it was recording."""
         proc, self.proc = self.proc, None
-        if proc is None or proc.returncode is not None:
-            return False
-        proc.terminate()
-        await proc.wait()
-        return True
+        try:
+            if proc is None or proc.returncode is not None:
+                return False
+            proc.terminate()
+            await proc.wait()
+            return True
+        finally:
+            await self._restore()  # back to music-quality playback before any spoken answer
 
 
 async def transcribe(wav):
@@ -253,7 +392,39 @@ PRESETS = {
     "l4r4": (0, 0x600), "l5r5": (0x18000, 0), "l4l5": (0x8000, 0x200), "r4r5": (0x10000, 0x400),
     "l4": (0, 0x200), "r4": (0, 0x400), "l5": (0x8000, 0), "r5": (0x10000, 0),
     "viewmenu": (0x1000 | 0x4000, 0), "l3r3": (0x400000 | 0x4000000, 0), "pads": (0x20000 | 0x40000, 0),
+    # One back button plus the small button above it on the same side (Legion Go S: Y1 + View, Y2 + Menu).
+    "l4view": (0x1000, 0x200), "r4menu": (0x4000, 0x400),
 }
+
+# Shortcut menu per handheld: (preset, label). The Legion Go S has only two back paddles (Y1, Y2).
+PRESET_MENUS = {
+    "steam_deck": [
+        ("l4r4", "L4 + R4"), ("l5r5", "L5 + R5"), ("l4l5", "L4 + L5 (left side)"), ("r4r5", "R4 + R5 (right side)"),
+        ("l4", "L4"), ("r4", "R4"), ("l5", "L5"), ("r5", "R5"), ("viewmenu", "View + Menu"),
+        ("l3r3", "Both stick clicks"), ("pads", "Both trackpad clicks"), ("off", "Off"),
+    ],
+    "legion_go_s": [
+        ("l4r4", "Y1 + Y2 (both back paddles)"), ("l4view", "Y1 + View"), ("r4menu", "Y2 + Menu"),
+        ("l4", "Y1"), ("r4", "Y2"), ("viewmenu", "View + Menu"), ("l3r3", "Both stick clicks"), ("off", "Off"),
+    ],
+}
+PRESET_MENUS["handheld"] = PRESET_MENUS["steam_deck"]
+# Presets that use buttons games also see (the back buttons are unbound in most games).
+SHARED_WITH_GAMES = ("viewmenu", "l3r3", "pads", "l4view", "r4menu")
+DEFAULTS = {"steam_deck": ("l4r4", "l5r5"), "legion_go_s": ("l4r4", "l4view"), "handheld": ("l4r4", "l5r5")}
+
+
+def default_chords(dev=None):
+    """(hold to ask, hold to dictate) defaults for this handheld."""
+    return DEFAULTS[dev or device()]
+
+
+def reachable(spec, dev=None):
+    """False when the chord uses a button this handheld doesn't have (L5/R5 on a Legion Go S)."""
+    lo, hi = chord_masks(spec)
+    if (dev or device()) != "legion_go_s":
+        return True
+    return not (lo & ~GO_S_REACH[0] or hi & ~GO_S_REACH[1])
 
 
 def chord_masks(spec):
@@ -273,26 +444,147 @@ def valid_chord(spec):
     return spec == "off" or chord_masks(spec) != (0, 0)
 
 
-def chord_label(spec):
+def chord_label(spec, dev=None):
     lo, hi = chord_masks(spec)
     if not (lo or hi):
         return "Off"
-    names = [n for b, n in HIGH_BITS.items() if hi & b] + [n for b, n in LOW_BITS.items() if lo & b]
-    unknown = bin(lo & ~sum(LOW_BITS)).count("1") + bin(hi & ~sum(HIGH_BITS)).count("1")
+    low_names, high_names = ((GO_S_LOW_NAMES, GO_S_HIGH_NAMES) if (dev or device()) == "legion_go_s"
+                             else (LOW_BITS, HIGH_BITS))
+    names = [n for b, n in high_names.items() if hi & b] + [n for b, n in low_names.items() if lo & b]
+    unknown = bin(lo & ~sum(low_names)).count("1") + bin(hi & ~sum(high_names)).count("1")
     names += ["button"] * unknown
     return " + ".join(names)
 
 
+# --- which handheld, and which controller -----------------------------------------------
+
+# Legion Go S machine types, as InputPlumber matches them (50-legion_go_s.yaml): 83L3, 83N6, 83Q2, 83Q3.
+GO_S_PRODUCTS = ("83L3", "83N6", "83Q2", "83Q3")
+DEVICE_NAMES = {"steam_deck": "Steam Deck", "legion_go_s": "Legion Go S", "handheld": "handheld"}
+_device = None
+
+
+def _dmi(field):
+    try:
+        return open(f"/sys/class/dmi/id/{field}").read().strip()
+    except OSError:
+        return ""
+
+
+def device():
+    """'steam_deck', 'legion_go_s' or 'handheld' (anything else running SteamOS)."""
+    global _device
+    if _device is None:
+        vendor, product = _dmi("sys_vendor").upper(), _dmi("product_name").upper()
+        if vendor.startswith("LENOVO") and any(product.startswith(p) for p in GO_S_PRODUCTS):
+            _device = "legion_go_s"
+        elif vendor.startswith("VALVE"):
+            _device = "steam_deck"
+        elif any(p.kind == "legion_go_s" for p in find_pads()):
+            _device = "legion_go_s"
+        elif any(p.kind == "steam_deck" for p in find_pads()):
+            _device = "steam_deck"
+        else:
+            _device = "handheld"
+    return _device
+
+
+def device_name():
+    return DEVICE_NAMES[device()]
+
+
+def _deck_decode(d):
+    """Steam Deck report -> (low, high) button words, or None for other report types."""
+    if len(d) < 16 or d[0] != 0x01 or d[2] != 0x09:
+        return None
+    return int.from_bytes(d[8:12], "little"), int.from_bytes(d[12:16], "little")
+
+
+# Legion Go S gamepad report, read from hidraw interface 6 (vendor page 0xFFA0) of USB
+# 1a86:e310 (XInput mode) or 1a86:e311 (DInput mode). No report ID; buttons in bytes 0-2.
+# Source: InputPlumber src/drivers/legion_go_s/hid_report.rs (XInputDataReport, 32-byte
+# reports) and hhd src/hhd/device/legion_go/slim/const.py (GOS_INTERFACE_BTN_MAP); both agree.
+# Each Go S button is translated to the Steam Deck bit Steam shows it as, so the presets,
+# recorded combos and labels work the same way on both handhelds. The back paddles Y1 (left)
+# and Y2 (right) take the L4 and R4 bits.
+GO_S_VID, GO_S_PIDS, GO_S_IFACE = 0x1A86, (0xE310, 0xE311), 6
+GO_S_REPORT_MIN = 32
+GO_S_MAP = (  # (byte, mask, word 0=low/1=high, Deck bit, Go S name)
+    (0, 0x01, 0, 0x2000, "Legion"), (0, 0x02, 1, 0x40000, "QAM"),
+    (0, 0x04, 0, 0x400000, "L3"), (0, 0x08, 0, 0x4000000, "R3"),
+    (0, 0x10, 0, 0x100, "Up"), (0, 0x20, 0, 0x800, "Down"), (0, 0x40, 0, 0x400, "Left"), (0, 0x80, 0, 0x200, "Right"),
+    (1, 0x01, 0, 0x80, "A"), (1, 0x02, 0, 0x20, "B"), (1, 0x04, 0, 0x40, "X"), (1, 0x08, 0, 0x10, "Y"),
+    (1, 0x10, 0, 0x8, "LB"), (1, 0x20, 0, 0x2, "LT"), (1, 0x40, 0, 0x4, "RB"), (1, 0x80, 0, 0x1, "RT"),
+    (2, 0x01, 1, 0x200, "Y1"), (2, 0x02, 1, 0x400, "Y2"), (2, 0x40, 0, 0x1000, "View"), (2, 0x80, 0, 0x4000, "Menu"),
+)
+GO_S_REACH = (sum(b for _, _, w, b, _ in GO_S_MAP if w == 0), sum(b for _, _, w, b, _ in GO_S_MAP if w == 1))
+GO_S_LOW_NAMES = {b: n for _, _, w, b, n in GO_S_MAP if w == 0}
+GO_S_HIGH_NAMES = {b: n for _, _, w, b, n in GO_S_MAP if w == 1}
+
+
+def _go_s_decode(d):
+    """Legion Go S report -> Steam Deck-style (low, high) words, or None if it isn't one."""
+    if len(d) < GO_S_REPORT_MIN:
+        return None
+    lo = hi = 0
+    for byte, mask, word, bit, _ in GO_S_MAP:
+        if d[byte] & mask:
+            if word:
+                hi |= bit
+            else:
+                lo |= bit
+    return lo, hi
+
+
+class Pad:
+    def __init__(self, kind, path, decode):
+        self.kind, self.path, self.decode = kind, path, decode
+
+
+def _uevent_fields(text):
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+# SteamOS on handhelds other than the Deck runs InputPlumber, which hides the real controller and
+# gives Steam a virtual Steam Deck controller (a uhid device sending Deck reports). Its product IDs,
+# from InputPlumber src/drivers/steam_deck/mod.rs: 0x12FF is the Legion Go S (that's why Steam shows
+# Y1/Y2), where InputPlumber maps Y1 to L4 and Y2 to R4 (src/input/source/hidraw/legion_go_s/mod.rs,
+# src/input/target/steam_deck_uhid.rs). Idea from RyanWReid/claude-deck pull request #1.
+VIRTUAL_DECK_PIDS = (0x12F0, 0x12FA, 0x12FB, 0x12FC, 0x12FD, 0x12FE, 0x12FF)
+
+
+def find_pads(sysfs="/sys/class/hidraw"):
+    """Every controller input we could read, best first: a real Steam Deck controller, then
+    InputPlumber's virtual Deck controller, then the Legion Go S controller itself."""
+    found = []
+    for dev in sorted(glob.glob(os.path.join(sysfs, "hidraw*"))):
+        try:
+            with open(os.path.join(dev, "device/uevent")) as fh:
+                f = _uevent_fields(fh.read())
+            _, vid, pid = (int(x, 16) for x in f.get("HID_ID", "").split(":"))
+        except (OSError, ValueError):
+            continue
+        phys = f.get("HID_PHYS", "")
+        node = "/dev/" + os.path.basename(dev)
+        uhid = "uhid" in os.path.realpath(os.path.join(dev, "device")).split(os.sep)
+        if vid == 0x28DE and pid == 0x1205 and "input2" in phys and not uhid:
+            found.append((0, Pad("steam_deck", node, _deck_decode)))
+        elif vid == 0x28DE and (pid in VIRTUAL_DECK_PIDS or (uhid and pid == 0x1205)):
+            found.append((1, Pad("virtual_deck", node, _deck_decode)))
+        elif vid == GO_S_VID and pid in GO_S_PIDS and phys.endswith(f"/input{GO_S_IFACE}"):
+            found.append((2, Pad("legion_go_s", node, _go_s_decode)))
+    return [p for _, p in sorted(found, key=lambda x: x[0])]
+
+
+def find_pad():
+    pads = find_pads()
+    return pads[0] if pads else None
+
+
 def find_controller():
     """The hidraw node of the built-in controller's input interface, or None."""
-    for dev in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        try:
-            ev = open(os.path.join(dev, "device/uevent")).read()
-        except OSError:
-            continue
-        if "28DE:00001205" in ev.upper() and "input2" in ev:
-            return "/dev/" + os.path.basename(dev)
-    return None
+    p = find_pad()
+    return p.path if p else None
 
 
 class ChordWatcher:
@@ -308,6 +600,20 @@ class ChordWatcher:
         self.task = None
         self.words = (0, 0)  # latest (low, high) button words
         self.capturing = False
+        self.pad = None  # the controller being read (Pad), once found
+        self.error = None  # why reading stopped last time, for the input readout
+        self.raw = b""  # the latest raw report, for the input readout
+        self.reports = 0
+
+    def debug(self):
+        """What the watcher sees right now, for Settings > Controller input."""
+        lo, hi = self.words
+        dev = device()
+        pressed = chord_label(f"m:{lo:x}:{hi:x}", dev) if (lo or hi) else ""
+        return {"device": device_name(), "controller": self.pad.kind if self.pad else None,
+                "path": self.pad.path if self.pad else None, "error": self.error,
+                "reports": self.reports, "raw": self.raw[:32].hex(" "), "pressed": pressed,
+                "words": f"{lo:x}:{hi:x}"}
 
     def start(self):
         if not self.task:
@@ -321,12 +627,23 @@ class ChordWatcher:
     async def _run(self):
         loop = asyncio.get_running_loop()
         while True:
-            path = find_controller()
             fd = None
             try:
-                if not path:
+                pads, pad, errors = find_pads(), None, []
+                if not pads:
                     raise OSError("controller not found")
-                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                for p in pads:  # InputPlumber may hide the real controller; use what opens
+                    try:
+                        fd = os.open(p.path, os.O_RDONLY | os.O_NONBLOCK)
+                        pad = p
+                        break
+                    except OSError as e:
+                        errors.append(f"{p.kind} {p.path}: {e.strerror or e}")
+                if pad is None:
+                    raise OSError("can't open the controller (" + "; ".join(errors) + ")")
+                if self.log and (self.pad is None or self.pad.path != pad.path or self.error):
+                    self.log(f"chord watcher: reading {pad.kind} controller at {pad.path}")
+                self.pad, self.error = pad, None
                 q = asyncio.Queue(maxsize=8)
 
                 def readable():
@@ -353,8 +670,9 @@ class ChordWatcher:
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # unplugged, suspended, permissions: try again shortly
-                if self.log:
+                if self.log and str(e) != self.error:
                     self.log(f"chord watcher: {e}")
+                self.error = str(e)
                 for role in list(self.held):
                     self.held.discard(role)
                     await self.on_up(role)
@@ -390,9 +708,11 @@ class ChordWatcher:
             self.capturing = False
 
     async def _report(self, d):
-        if len(d) < 16 or d[0] != 0x01 or d[2] != 0x09:
+        self.raw, self.reports = bytes(d), self.reports + 1
+        words = (self.pad.decode if self.pad else _deck_decode)(d)
+        if words is None:
             return
-        lo, hi = int.from_bytes(d[8:12], "little"), int.from_bytes(d[12:16], "little")
+        lo, hi = words
         self.words = (lo, hi)
         if self.capturing:
             return

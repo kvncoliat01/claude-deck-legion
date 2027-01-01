@@ -1,7 +1,7 @@
 {
   "name": "claude-deck",
-  "version": "0.9.1",
-  "description": "Claude Code agent for Steam Deck Game Mode",
+  "version": "1.0.0",
+  "description": "Claude Code agent for SteamOS Game Mode (Steam Deck and Legion Go S). Fork of RyanWReid/claude-deck.",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
@@ -19,5 +19,9 @@
     "@decky/api": "^1.1.2",
     "@decky/ui": "^4.7.0",
     "qrcode-generator": "^1.5.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kvncoliat01/claude-deck-legion"
   }
 }
