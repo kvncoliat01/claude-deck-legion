@@ -554,6 +554,161 @@ async def cdp_eval(body, args):
             raise
 
 
+# --- Teach the FPS slider (v1.0.16) ---------------------------------------------------------------
+# v1.0.15 only wrapped SteamClient.System.Perf.UpdateSettings in Decky's context, and on the Legion
+# Go S the slider changed the real cap while that saw nothing. So watch every Steam page (the Quick
+# Access menu has its own), every Perf call and store setter there, and the store's state, for the
+# whole window, and learn from whatever changed.
+TEACH_START_JS = r"""(() => {
+const w = window;
+try { if (w.__cdTeach) w.__cdTeach.stop(); } catch {}
+const T = { msgs: [], calls: [], states: [], changes: {}, undo: [], notices: 0 };
+const prim = a => Array.from(a).map(x => (x == null || ["string", "number", "boolean"].includes(typeof x)) ? x
+  : (typeof x === "object" && x.constructor ? "[" + x.constructor.name + "]" : typeof x));
+const wrap = (obj, name, rec) => {
+  let f; try { f = obj[name]; } catch { return; }
+  if (typeof f !== "function" || f.__cdw) return;
+  const g = function (...a) { try { rec(name, a); } catch {} return f.apply(this, a); };
+  g.__cdw = 1;
+  const put = v => { try { obj[name] = v; } catch {} try { if (obj[name] !== v) Object.defineProperty(obj, name, { value: v, configurable: true, writable: true }); } catch {} };
+  put(g);
+  if (obj[name] === g) T.undo.push(() => put(f));
+};
+let perf = null; try { perf = w.SteamClient && SteamClient.System && SteamClient.System.Perf; } catch {}
+if (perf) for (const k of Object.keys(perf)) {
+  if (k === "RegisterForStateChanges" || /^Get/.test(k)) continue;
+  wrap(perf, k, (n, a) => {
+    if (n === "UpdateSettings" && typeof a[0] === "string") T.msgs.push(a[0]);
+    else T.calls.push({ on: "SteamClient.System.Perf", method: n, args: prim(a), t: Date.now() });
+  });
+}
+const store = w.SystemPerfStore || null;
+if (store) {
+  const names = new Set();
+  for (let o = store; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach(n => names.add(n));
+  for (const n of names) if (/^Set/.test(n)) wrap(store, n, (m, a) => T.calls.push({ on: "SystemPerfStore", method: m, args: prim(a), t: Date.now() }));
+}
+const flat = (o, pre, out, d) => {
+  if (o == null || d > 4) return;
+  if (typeof o === "number" || typeof o === "boolean") { out[pre] = o; return; }
+  if (typeof o !== "object") return;
+  for (const [k, v] of Object.entries(o)) flat(v, pre + "." + k, out, d + 1);
+};
+const snap = () => {
+  const out = {};
+  if (!store) return out;
+  for (const k of ["msgSettingsPerApp", "msgSettingsGlobal", "msgState", "msgLimits", "msgSettings"]) {
+    let v; try { v = store[k]; } catch { continue; }
+    if (!v) continue;
+    let o; try { o = typeof v.toObject === "function" ? v.toObject() : JSON.parse(JSON.stringify(v)); } catch { continue; }
+    flat(o, k, out, 0);
+  }
+  return out;
+};
+T.before = snap();
+let sub = null;
+try { if (perf && perf.RegisterForStateChanges) sub = perf.RegisterForStateChanges(b => { T.notices++; if (typeof b === "string" && T.states.length < 20) T.states.push(b); }); } catch {}
+T.timer = setInterval(() => { try { const s = snap(); for (const [k, v] of Object.entries(s)) if (T.before[k] !== v) T.changes[k] = v; } catch {} }, 250);
+T.stop = () => {
+  clearInterval(T.timer);
+  T.undo.forEach(u => { try { u(); } catch {} });
+  try { sub && sub.unregister && sub.unregister(); } catch {}
+  try { delete w.__cdTeach; } catch {}
+  return { msgs: T.msgs.slice(-20), calls: T.calls.slice(-60), changes: T.changes,
+    was: Object.fromEntries(Object.keys(T.changes).map(k => [k, T.before[k]])),
+    states: T.states, notices: T.notices, store: !!store, perf: !!perf, hooked: T.undo.length };
+};
+w.__cdTeach = T;
+return { store: !!store, perf: !!perf, hooked: T.undo.length };
+})()"""
+
+TEACH_STOP_JS = "(() => window.__cdTeach ? window.__cdTeach.stop() : null)()"
+
+
+async def teach_slider(seconds=30):
+    """Watch every Steam page while the user moves the Quick Access frame-limit slider."""
+    timeout = aiohttp.ClientTimeout(total=seconds + 60)
+    async with aiohttp.ClientSession(timeout=timeout) as s:
+        tabs = [t for t in await _tabs(s) if t.get("webSocketDebuggerUrl")]
+        watched = []
+        for t in tabs:
+            try:
+                r = await asyncio.wait_for(_evaluate(s, t["webSocketDebuggerUrl"], TEACH_START_JS), 5)
+                if r and (r.get("perf") or r.get("store")):
+                    watched.append(t)
+            except Exception:
+                continue
+        gs = []
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            try:
+                g = deck_tools.gamescope_fps_limit()
+            except Exception:
+                g = None
+            if not gs or gs[-1] != g:
+                gs.append(g)
+            await asyncio.sleep(0.5)
+        pages = []
+        for t in watched:
+            try:
+                r = await asyncio.wait_for(_evaluate(s, t["webSocketDebuggerUrl"], TEACH_STOP_JS), 5)
+            except Exception:
+                r = None
+            if r:
+                r["page"] = t.get("title") or ""
+                pages.append(r)
+        return {"pages": pages, "tabs": len(tabs), "gamescope": gs}
+
+
+# Replay what was learned, in the page where the slider's change was seen.
+SLIDER_REPLAY_JS = r"""
+const P = ARGS.plan, did = [];
+let seen = 0, sub = null;
+try { sub = SteamClient.System.Perf.RegisterForStateChanges(() => { seen++; }); } catch {}
+const objOf = on => on === "SystemPerfStore" ? window.SystemPerfStore : (SteamClient.System && SteamClient.System.Perf);
+const readField = path => {
+  if (!path) return undefined;
+  const [top, ...rest] = path.split(".");
+  let o = window.SystemPerfStore && window.SystemPerfStore[top];
+  try { o = o && typeof o.toObject === "function" ? o.toObject() : o; } catch {}
+  for (const k of rest) o = o == null ? o : o[k];
+  return o;
+};
+for (const c of [P.call, P.enable]) {
+  if (!c) continue;
+  const o = objOf(c.on);
+  if (o && typeof o[c.method] === "function") { await o[c.method](...c.args); did.push(c.on + "." + c.method); }
+}
+if (!did.length && P.b64) { SteamClient.System.Perf.UpdateSettings(P.b64); did.push("settings update"); }
+if (!did.length && P.field && P.field.startsWith("msgSettingsPerApp.")) {
+  const p = window.SystemPerfStore, k = P.field.split(".")[1];
+  const req = p.CreateSettingsUpdateRequest();
+  const pa = req.settings_delta().per_app();
+  pa["set_" + k](ARGS.fps);
+  SteamClient.System.Perf.UpdateSettings(req.serializeBase64 ? req.serializeBase64() : btoa(String.fromCharCode(...req.serializeBinary())));
+  did.push("settings field " + k);
+}
+for (let t = 0; t < 2000 && !seen; t += 100) await sleep(100);
+try { sub && sub.unregister && sub.unregister(); } catch {}
+const field = readField(P.field);
+return { did, answered: seen > 0, field: P.field || null, field_value: field === undefined ? null : field };
+"""
+
+
+async def cdp_eval_page(title, body, args):
+    """Like cdp_eval, but in the Steam page with this title when there is one."""
+    if title:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as s:
+            for t in await _tabs(s):
+                if t.get("title") == title and t.get("webSocketDebuggerUrl"):
+                    try:
+                        return await _evaluate(s, t["webSocketDebuggerUrl"], _expression(body, args))
+                    except Exception:
+                        break
+    return await cdp_eval(body, args)
+
+
+
 PERF_CHECK_JS = r"""
 const clone = (x, depth = 0) => {
   if (x == null || depth > 3) return x ?? null;
@@ -818,19 +973,6 @@ def call_tool(name, args):
         return f"{type(e).__name__}: {e}", True
 
 
-# Send the learned slider update and wait for Steam's own state update in reply: no reply means the
-# saved setting may no longer match this Steam version.
-SLIDER_SEND_JS = r"""
-let seen = 0, sub = null;
-try { sub = SteamClient.System.Perf.RegisterForStateChanges(() => { seen++; }); } catch {}
-SteamClient.System.Perf.UpdateSettings(ARGS.b64);
-if (!sub) return true;
-for (let t = 0; t < 2000 && !seen; t += 100) await sleep(100);
-try { sub.unregister && sub.unregister(); } catch {}
-return seen > 0;
-"""
-
-
 def set_fps_limit(t, args):
     """The FPS cap that gamescope (Game Mode's compositor) enforces on the game is its own frame
     limiter, set through the GAMESCOPE_FPS_LIMIT root property (gamescope's steamcompmgr.cpp). On
@@ -876,12 +1018,16 @@ def set_fps_limit(t, args):
     learned = os.path.exists(deck_tools.FPS_SLIDER_FILE)
     slider = ("the saved slider setting no longer fits this Steam version: teach the FPS slider again in Settings"
               if learned else "not learned yet: Settings > Teach the FPS slider")
-    b64 = deck_tools.fps_slider_message(v) if v > 0 else None
-    if b64:
+    plan = deck_tools.fps_slider_plan(v) if v > 0 else None
+    if plan:
         try:
-            answered = json.loads(asyncio.run(cdp_eval(SLIDER_SEND_JS, {"b64": b64})) or "false")
-            slider = ("updated" if answered else
-                      "Steam didn't respond to the saved slider setting (a Steam update may have changed it): "
+            r = json.loads(asyncio.run(cdp_eval_page(plan.get("page"), SLIDER_REPLAY_JS, {"plan": plan, "fps": v})) or "null") or {}
+            if r.get("field") and r.get("field_value") is not None:
+                ok = float(r["field_value"]) == v
+            else:
+                ok = bool(r.get("answered")) or any("." in d for d in r.get("did", []))
+            slider = ("updated" if ok and r.get("did") else
+                      "Steam didn't take the saved slider setting (a Steam update may have changed it): "
                       "teach the FPS slider again in Settings")
         except Exception as e:
             slider = f"couldn't update: {e}"
@@ -932,4 +1078,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 2 and sys.argv[1] == "--teach-slider":
+        print(json.dumps(asyncio.run(teach_slider(int(sys.argv[2]))), default=str))
+    else:
+        main()

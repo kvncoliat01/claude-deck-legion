@@ -659,6 +659,23 @@ class Plugin:
         except Exception as e:
             return {"error": str(e)}
 
+    async def teach_fps_slider(self, target=43):
+        """Settings > Teach the FPS slider (v1.0.16): watch every Steam page for 30 seconds while the
+        user moves the Quick Access frame-limit slider, then save what the slider changed."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "/usr/bin/python3", STEAM_MCP, "--teach-slider", "30", cwd=decky.DECKY_PLUGIN_DIR,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=deck_tools.clean_env())
+            out, err = await asyncio.wait_for(proc.communicate(), 90)
+            if proc.returncode != 0:
+                lines = (err or b"").decode(errors="replace").strip().splitlines()
+                raise RuntimeError(lines[-1] if lines else "the watcher stopped")
+            found = deck_tools.learn_fps_slider_obs(json.loads(out.decode()), int(target))
+            return {"ok": True, "value": found["learned_with"],
+                    "routes": [k for k in ("call", "template", "field") if k in found]}
+        except Exception as e:
+            return {"error": str(e)}
+
     async def perf_check(self, context=None):
         """Settings > Performance check: Claude runs the read-only perf_check tool and shows its output,
         so performance settings that don't stick can be looked into."""

@@ -190,7 +190,7 @@ def pb_set(items, path, kind, value):
     return False
 
 
-def learn_fps_slider(messages, target):
+def learn_fps_slider(messages, target, save=True):
     """From settings updates recorded while the slider was moved to `target`, find the field that
     holds the slider's number and save the message as a template. Returns what was learned."""
     import base64, json
@@ -212,10 +212,102 @@ def learn_fps_slider(messages, target):
     if not found:
         raise ValueError(f"None of the {len(messages)} settings updates Steam sent held {target}. "
                          f"Set the slider to exactly {target} while learning.")
-    os.makedirs(os.path.dirname(FPS_SLIDER_FILE), exist_ok=True)
+    if save:
+        os.makedirs(os.path.dirname(FPS_SLIDER_FILE), exist_ok=True)
+        with open(FPS_SLIDER_FILE, "w") as f:
+            json.dump(found, f)
+    return found
+
+
+TEACH_LOG_FILE = os.path.join(HOME, ".local/share/claude-deck/teach-slider.json")
+FPS_WORDS = re.compile(r"fps|frame", re.I)
+
+
+def _nums(args):
+    return [(i, a) for i, a in enumerate(args) if isinstance(a, (int, float)) and not isinstance(a, bool)]
+
+
+def learn_fps_slider_obs(obs, target=43):
+    """v1.0.16: learn from everything seen on every Steam page while the user moved the Quick Access
+    frame-limit slider (calls, settings updates, store state), whatever number they settled on."""
+    import json
+    os.makedirs(os.path.dirname(TEACH_LOG_FILE), exist_ok=True)
+    with open(TEACH_LOG_FILE, "w") as f:
+        json.dump(obs, f, default=str)
+    pages = obs.get("pages") or []
+    # The number the slider ended on: a changed fps/frame store field first, then an fps/frame call's number.
+    value = None
+    for pg in pages:
+        for k, v in (pg.get("changes") or {}).items():
+            if FPS_WORDS.search(k.split(".")[-1]) and isinstance(v, (int, float)) and not isinstance(v, bool) and 5 <= v <= 240:
+                value = v
+    if value is None:
+        for pg in pages:
+            for c in pg.get("calls") or []:
+                if FPS_WORDS.search(c.get("method", "")) and not re.search(r"enabl", c.get("method", ""), re.I):
+                    for _, n in _nums(c.get("args") or []):
+                        if 5 <= n <= 240:
+                            value = n
+    if value is None:
+        value = int(target)
+    found = {"version": 2, "learned_with": value, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    for pg in pages:
+        for c in pg.get("calls") or []:
+            m = c.get("method", "")
+            if not FPS_WORDS.search(m):
+                continue
+            if re.search(r"enabl", m, re.I):
+                if any(a is True for a in c.get("args") or []):
+                    found["enable"] = {"on": c["on"], "method": m, "args": c["args"]}
+                continue
+            idx = [i for i, n in _nums(c.get("args") or []) if n == value]
+            if idx and (c.get("on") == "SystemPerfStore" or "call" not in found):
+                found["call"] = {"on": c["on"], "method": m, "args": c["args"], "index": idx[-1]}
+                found["page"] = pg.get("page")
+        for k, v in (pg.get("changes") or {}).items():
+            if v == value and FPS_WORDS.search(k.split(".")[-1]):
+                found["field"] = k
+                found.setdefault("page", pg.get("page"))
+    msgs = [m for pg in pages for m in pg.get("msgs") or []]
+    try:
+        legacy = learn_fps_slider(msgs, value, save=False) if msgs else None
+    except ValueError:
+        legacy = None
+    if legacy:
+        found.update({k: legacy[k] for k in ("template", "path", "kind")})
+        found.setdefault("page", next((pg.get("page") for pg in pages if pg.get("msgs")), None))
+    if not any(k in found for k in ("call", "template", "field")):
+        calls = sum(len(pg.get("calls") or []) for pg in pages)
+        changes = sum(len(pg.get("changes") or {}) for pg in pages)
+        raise ValueError(
+            f"I watched {len(pages)} Steam page(s) for 30 seconds and saw no frame-limit change "
+            f"({calls} performance calls, {len(msgs)} settings updates, {changes} changed settings). "
+            "Start a game first, then tap Teach and move the Framerate Limit slider in Quick Access > Performance.")
     with open(FPS_SLIDER_FILE, "w") as f:
         json.dump(found, f)
     return found
+
+
+def fps_slider_plan(fps):
+    """What to replay so the Quick Access slider shows `fps`, from what was learned; None if nothing."""
+    import json
+    try:
+        with open(FPS_SLIDER_FILE) as f:
+            learned = json.load(f)
+    except (OSError, ValueError):
+        return None
+    plan = {"page": learned.get("page"), "field": learned.get("field")}
+    c = learned.get("call")
+    if c and isinstance(c.get("index"), int) and c["index"] < len(c.get("args") or []):
+        args = list(c["args"])
+        args[c["index"]] = int(fps)
+        plan["call"] = {"on": c["on"], "method": c["method"], "args": args}
+        if learned.get("enable"):
+            plan["enable"] = learned["enable"]
+    b64 = fps_slider_message(fps)
+    if b64:
+        plan["b64"] = b64
+    return plan if any(plan.get(k) for k in ("call", "b64", "field")) else None
 
 
 def fps_slider_message(fps):

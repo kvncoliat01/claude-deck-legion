@@ -3,6 +3,8 @@
 Run: python3 -m unittest discover -s tests
 """
 import asyncio
+import importlib
+import shutil
 import io
 import json
 import os
@@ -419,33 +421,39 @@ class GamescopeFpsCap(unittest.TestCase):
         self.assertIn("gamescope override (as Steam sends it)", r["routes"])
         self.assertIn("the way Steam's slider sends it", r["note"])
 
-    slider_reply = "true"
-
-    def test_slider_silent_asks_to_reteach(self):
-        self.slider_reply = "false"
-        try:
-            self.test_slider_updated_when_learned(expect="teach the FPS slider again")
-        finally:
-            self.slider_reply = "true"
-
-    def test_slider_updated_when_learned(self, expect="updated"):
+    def slider_run(self, reply, plan=None):
         sm = self.sm()
         sent = []
+        async def page(title, body, args):
+            sent.append((title, args["plan"], args["fps"]))
+            return json.dumps(reply)
         async def cdp(body, args):
-            if "UpdateSettings(ARGS.b64)" in body:
-                sent.append(args["b64"])
-                return self.slider_reply
             return '{"applied": []}'
         vals = [55, 90]
-        with mock.patch.object(sm, "cdp_eval", cdp), \
+        plan = plan or {"page": "QuickAccess_uid2", "call": {"on": "SystemPerfStore", "method": "SetFPSLimit", "args": [False, 90]}}
+        with mock.patch.object(sm, "cdp_eval", cdp), mock.patch.object(sm, "cdp_eval_page", page), \
                 mock.patch.object(sm.deck_tools, "gamescope_fps_limit", lambda: vals.pop(0) if vals else 90), \
                 mock.patch.object(sm.deck_tools, "set_gamescope_fps_limit", lambda v: None), \
                 mock.patch.object(sm.deck_tools, "gamescopectl_set_fps", lambda v: True), \
-                mock.patch.object(sm.deck_tools, "fps_slider_message", lambda v: f"MSG{v}"):
+                mock.patch.object(sm.deck_tools, "fps_slider_plan", lambda v: plan):
             text, err = sm.call_tool("set_performance", {"fps_limit": 90})
         self.assertFalse(err)
-        self.assertIn(expect, json.loads(text)["quick_access_slider"])
-        self.assertEqual(sent, ["MSG90"])
+        return json.loads(text)["quick_access_slider"], sent
+
+    def test_slider_updated_when_learned(self):
+        slider, sent = self.slider_run({"did": ["SystemPerfStore.SetFPSLimit"], "answered": False, "field": None})
+        self.assertEqual(slider, "updated")
+        self.assertEqual(sent[0][0], "QuickAccess_uid2")
+        self.assertEqual(sent[0][2], 90)
+
+    def test_slider_field_checked(self):
+        slider, _ = self.slider_run({"did": ["SystemPerfStore.SetFPSLimit"], "answered": True,
+                                     "field": "msgSettingsPerApp.fps_limit", "field_value": 60})
+        self.assertIn("teach the FPS slider again", slider)
+
+    def test_slider_silent_message_asks_to_reteach(self):
+        slider, _ = self.slider_run({"did": ["settings update"], "answered": False, "field": None}, plan={"b64": "MSG"})
+        self.assertIn("teach the FPS slider again", slider)
 
     def test_gamescope_still_old(self):
         text, err, _ = self.run_with([57, 57])
@@ -506,6 +514,67 @@ class FpsSliderLearning(unittest.TestCase):
         with mock.patch.object(dt, "FPS_SLIDER_FILE", os.path.join(tempfile.mkdtemp(), "s.json")):
             dt.learn_fps_slider([base64.b64encode(raw).decode()], 43)
             self.assertEqual(base64.b64decode(dt.fps_slider_message(60)), dt.pb_encode([[4, 5, struct.pack("<f", 60.0)]]))
+
+
+class TeachSliderEverywhere(unittest.TestCase):
+    """v1.0.16: on the Legion the slider set the real cap to 43 while Teach (v1.0.15) saw nothing."""
+
+    def tmp(self):
+        d = tempfile.mkdtemp()
+        return mock.patch.multiple(dt, FPS_SLIDER_FILE=os.path.join(d, "s.json"), TEACH_LOG_FILE=os.path.join(d, "t.json"))
+
+    def test_learns_store_call_at_any_number(self):
+        obs = {"pages": [{"page": "SharedJSContext", "calls": [], "changes": {}, "msgs": []},
+                         {"page": "QuickAccess_uid2", "msgs": [],
+                          "calls": [{"on": "SystemPerfStore", "method": "SetFPSLimit", "args": [False, 47]},
+                                    {"on": "SystemPerfStore", "method": "SetFPSLimitEnabled", "args": [True]}],
+                          "changes": {"msgSettingsPerApp.fps_limit": 47}}]}
+        with self.tmp():
+            found = dt.learn_fps_slider_obs(obs, 43)
+            self.assertEqual(found["learned_with"], 47)
+            self.assertEqual(found["field"], "msgSettingsPerApp.fps_limit")
+            plan = dt.fps_slider_plan(90)
+        self.assertEqual(plan["page"], "QuickAccess_uid2")
+        self.assertEqual(plan["call"]["args"], [False, 90])
+        self.assertEqual(plan["enable"]["method"], "SetFPSLimitEnabled")
+
+    def test_learns_from_settings_message(self):
+        import base64
+        b64 = base64.b64encode(dt.pb_encode([[2, 2, [[33, 0, 43]]]])).decode()
+        with self.tmp():
+            found = dt.learn_fps_slider_obs({"pages": [{"page": "SP", "msgs": [b64], "calls": [], "changes": {}}]}, 43)
+            self.assertEqual(found["path"], [2, 33])
+            self.assertIn("b64", dt.fps_slider_plan(60))
+
+    def test_nothing_seen_says_what_was_watched(self):
+        with self.tmp():
+            with self.assertRaises(ValueError) as e:
+                dt.learn_fps_slider_obs({"pages": [{"page": "SP", "msgs": [], "calls": [], "changes": {}}]}, 43)
+            self.assertIn("watched 1 Steam page", str(e.exception))
+            self.assertTrue(os.path.exists(dt.TEACH_LOG_FILE))
+            self.assertIsNone(dt.fps_slider_plan(60))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_watch_js_sees_quick_access_store(self):
+        import subprocess
+        sm = importlib.import_module("steam_mcp")
+        js = """
+        const store = { msgSettingsPerApp: { fps_limit: 60, is_fps_limit_enabled: true },
+          SetFPSLimit(a, v) { this.msgSettingsPerApp = { ...this.msgSettingsPerApp, fps_limit: v }; },
+          SetFPSLimitEnabled(on) {} };
+        globalThis.window = globalThis; window.SystemPerfStore = store;
+        window.SteamClient = { System: { Perf: { UpdateSettings() {}, RegisterForStateChanges(f) { return { unregister() {} }; } } } };
+        const start = """ + sm.TEACH_START_JS + """;
+        store.SetFPSLimit(false, 43); store.SetFPSLimitEnabled(true);
+        setTimeout(() => { const r = """ + sm.TEACH_STOP_JS + """; console.log(JSON.stringify({start, r, unwrapped: !store.SetFPSLimit.__cdw})); }, 400);
+        """
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        d = json.loads(out.stdout)
+        self.assertTrue(d["start"]["store"])
+        self.assertEqual(d["r"]["calls"][0]["args"], [False, 43])
+        self.assertEqual(d["r"]["changes"]["msgSettingsPerApp.fps_limit"], 43)
+        self.assertTrue(d["unwrapped"])
 
 
 class MicBadgeEvents(unittest.TestCase):

@@ -120,34 +120,24 @@ const micStop = callable<[], { text?: string; error?: string }>("mic_stop");
 const stop = callable<[], boolean>("stop");
 const smootherCall = callable<[context: Record<string, string>], boolean>("smoother");
 const perfCheckCall = callable<[context: Record<string, string>], boolean>("perf_check");
-const learnSliderCall = callable<[messages: string[], target: number], { ok?: boolean; candidates?: number; error?: string }>("learn_fps_slider");
+const teachSliderCall = callable<[target: number], { ok?: boolean; value?: number; routes?: string[]; error?: string }>("teach_fps_slider");
 
-/** Settings > Teach the FPS slider: for 30 seconds, record the settings updates Steam sends while the
- *  user sets the Quick Access frame-limit slider to a set number, then let the backend find the field. */
+/** Settings > Teach the FPS slider (v1.0.16): for 30 seconds the backend watches every Steam page
+ *  (the Quick Access menu has its own) while the user moves the frame-limit slider, then saves what
+ *  the slider changed. Any number works; 43 is just easy to spot. */
 let teaching = false;
 async function teachFpsSlider() {
-  const perf: any = (SteamClient as any)?.System?.Perf;
-  if (teaching || !perf || typeof perf.UpdateSettings !== "function") {
-    toaster.toast({ title: "Can't teach the slider", body: "Steam's performance settings aren't available here. Start a game in Game Mode first." });
-    return;
-  }
-  const vrr = !!(window as any).SystemPerfStore?.msgSettingsPerApp?.is_vrr_enabled;
-  const target = vrr ? 43 : 30;
-  const seen: string[] = [];
-  const orig = perf.UpdateSettings;
+  if (teaching) return;
   teaching = true;
-  perf.UpdateSettings = function (b64: string, ...rest: any[]) {
-    try { if (typeof b64 === "string") seen.push(b64); } catch { /* keep Steam's call going */ }
-    return orig.call(this, b64, ...rest);
-  };
-  toaster.toast({ title: "Teach the FPS slider", body: `Open Quick Access > Performance and set the frame limit to ${target} within 30 seconds.`, duration: 8000 } as any);
-  await new Promise((r) => setTimeout(r, 30000));
-  perf.UpdateSettings = orig;
-  teaching = false;
-  const r = await learnSliderCall(seen, target);
-  toaster.toast(r.ok
-    ? { title: "FPS slider learned", body: "When Claude sets an FPS cap, the slider shows it now. You can set it back." }
-    : { title: "Didn't learn the slider", body: r.error ?? "Try again." });
+  toaster.toast({ title: "Teach the FPS slider", body: "Open Quick Access > Performance and move the Framerate Limit slider to 43 (or any number) within 30 seconds.", duration: 8000 } as any);
+  try {
+    const r = await teachSliderCall(43);
+    toaster.toast(r.ok
+      ? { title: "FPS slider learned", body: `Saw the slider go to ${r.value}. When Claude sets an FPS cap, the slider follows now.` }
+      : { title: "Didn't learn the slider", body: r.error ?? "Try again." });
+  } finally {
+    teaching = false;
+  }
 }
 const newChat = callable<[], boolean>("new_chat");
 
@@ -318,10 +308,65 @@ function openAskModal(ask: Ask) {
   }
 }
 
+/** Approvals shown over the game (v1.0.16): the modal in v1.0.15 stayed behind the game on the Legion
+ *  Go S, so over a game the approval draws like the answer caption does (a global component with
+ *  Steam's over-game hook), asking for controller input while it's up. */
+let overGameAsks: string[] = [];
+
+function AskOverGame() {
+  useStore(false);
+  const ask = asks.find((a) => a.kind === "tool" && overGameAsks.includes(a.id));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Focus starts on Deny, so nothing is allowed without pressing Allow.
+    const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-deny]")?.focus(), 60);
+    return () => clearTimeout(t);
+  }, [ask?.id]);
+  if (!ask || !askPopup) return null;
+  const title = ask.title || ask.description || `Use ${ask.tool}`;
+  const decide = (d: "allow" | "deny") => {
+    overGameAsks = overGameAsks.filter((x) => x !== ask.id);
+    answer(ask.id, d);
+  };
+  return (
+    <Root style={{ position: "fixed", inset: 0, zIndex: 100000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.45)" }}>
+      <OverGameWithInput />
+      <div ref={box} className="cd-card" style={{ width: "min(560px, calc(100vw - 48px))", boxSizing: "border-box", background: v("bg"), border: `1px solid ${v("line")}`, borderRadius: v("r"), padding: "18px 20px", boxShadow: "0 12px 40px rgba(0,0,0,.55)" }}>
+        <Stack gap={12}>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", color: v("accent") }}>
+            <Icon name="shield" size={20} />
+            <span style={{ fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" }}>Claude needs your OK</span>
+          </div>
+          <div style={{ fontSize: "18px", fontWeight: 600, color: v("text") }}>{title}</div>
+          {ask.reason && <div style={{ fontSize: "14px", color: v("body") }}>{ask.reason}</div>}
+          {ask.summary && (
+            <div style={{ fontFamily: v("mono"), fontSize: "12px", color: v("body"), background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: "120px", overflow: "hidden" }}>
+              {ask.summary}
+            </div>
+          )}
+          <Focusable style={{ display: "flex", gap: "10px" }} {...({ onCancel: () => decide("deny"), onCancelButton: () => decide("deny") } as any)}>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, flex: 1 }} onClick={() => decide("deny")} {...({ autoFocus: true, "data-cd-deny": "1" } as any)}>
+              Deny
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...primaryBtn, flex: 1 }} onClick={() => decide("allow")}>
+              Allow
+            </DialogButton>
+          </Focusable>
+          <div style={{ fontSize: "12px", color: v("dim") }}>B denies. You can also answer in the Claude panel.</div>
+        </Stack>
+      </div>
+    </Root>
+  );
+}
+
 function onAsk(ask: Ask) {
   asks = [...asks.filter((a) => a.id !== ask.id), ask];
   // Tool approvals (like FPS or TDP changes) pop up where you are; questions and plans stay in the panel.
-  if (askPopup && ask.kind === "tool" && !viewers) openAskModal(ask);
+  // Over a game they draw like the answer caption; elsewhere they open as a Steam dialog.
+  if (askPopup && ask.kind === "tool" && !viewers) {
+    if (Router.MainRunningApp) overGameAsks = [...overGameAsks, ask.id];
+    else openAskModal(ask);
+  }
   if (!viewers || ptt !== "idle") {
     toaster.toast({
       title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
@@ -338,7 +383,7 @@ const handlers: [string, (x: any) => void][] = [
   ["claude_delta", (t: string) => ((streaming += t), (notice = ""), notify())],
   ["claude_status", (r: boolean) => ((running = r), r || ((streaming = ""), (notice = "")), notify())],
   ["claude_ask", onAsk],
-  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), closeAskModal(id), notify())],
+  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), (overGameAsks = overGameAsks.filter((x) => x !== id)), closeAskModal(id), notify())],
   ["claude_usage", (u: Usage) => ((usage = u), notify())],
   ["claude_notice", (t: string) => ((notice = t), notify())],
   ["claude_mode", (m: Mode) => ((mode = m), notify())],
@@ -2185,6 +2230,7 @@ export default definePlugin(() => {
   const listeners = handlers.map(([n, f]) => [n, addEventListener(n, f)] as const);
   routerHook.addRoute(CHAT_ROUTE, ChatPage, { exact: true });
   routerHook.addGlobalComponent("ClaudeCaption", Caption);
+  routerHook.addGlobalComponent("ClaudeAsk", AskOverGame);
   const removeFonts = installFonts();
   const removeSignIn = installSignInBridge(notify, () => viewers > 0, openChatFromToast);
   const removeSteamHooks = registerSteamHooks();
@@ -2225,6 +2271,7 @@ export default definePlugin(() => {
       listeners.forEach(([n, l]) => removeEventListener(n, l as any));
       routerHook.removeRoute(CHAT_ROUTE);
       routerHook.removeGlobalComponent("ClaudeCaption");
+      routerHook.removeGlobalComponent("ClaudeAsk");
       removeFonts();
       removeSignIn();
       removeSteamHooks();
