@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/banner.png" alt="Claude for Legion Go S: hold both back paddles in any game and ask. It sees your screen, answers out loud, and can fix your Legion." width="100%">
+  <img src="docs/media/banner.png" alt="Claude for Legion Go S, SteamOS only, not Windows: hold both back paddles in any game and ask. It sees your screen, answers out loud, and can fix your Legion." width="100%">
 </p>
 
 # Claude Deck for Legion Go S

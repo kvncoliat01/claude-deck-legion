@@ -1,6 +1,6 @@
 # Roadmap
 
-## Legion Go S version
+## Legion Go S version (SteamOS only, not Windows)
 - **v1.0** Legion Go S buttons (Y1 + Y2 to ask, Y1 + View to dictate), Check for updates, controller readout, headset mic while held, sign in from your phone, game-named chats
 - **v1.0.1 to v1.0.5** Sign out, answers over games as Steam notifications, Legion Go S limits and battery, update button and signed-out panel fixes (see [CHANGELOG.md](../CHANGELOG.md))
 
