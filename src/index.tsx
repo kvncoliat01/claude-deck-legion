@@ -2334,10 +2334,6 @@ function Panel() {
           <SignOutRow />
           {!out && (
           <Focusable style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={() => perfCheckCall(deckContext())} disabled={running}>
-              <Icon name="gauge" size={16} />
-              <span style={{ flex: 1, textAlign: "left" }}>Performance check</span>
-            </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={teachFpsSlider}>
               <Icon name="gauge" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>Teach the FPS slider</span>
@@ -2349,6 +2345,10 @@ function Panel() {
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={reportUploads}>
               <Icon name="gauge" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>Report uploads</span>
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={() => perfCheckCall(deckContext())} disabled={running}>
+              <Icon name="gauge" size={16} />
+              <span style={{ flex: 1, textAlign: "left" }}>Performance check</span>
             </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />

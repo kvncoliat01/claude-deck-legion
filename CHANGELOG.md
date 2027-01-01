@@ -5,6 +5,7 @@ support. Downloads are in the [updates folder](updates/).
 
 ## v1.0.18
 - Teach the FPS slider, third try. On the Legion Go S the slider changed the game's FPS while Steam's performance settings, its state updates and gamescope's property all stayed at 60, so none of v1.0.17's watchers saw it. Teach now also reads what the Quick Access sliders show on screen (so it knows the number you picked, like 77) and watches every Steam client call, not only the performance ones. If one of them carries your number, Claude learns it and replays it with its own cap. If nothing does, the failure says what the slider showed, and Send report includes the on-screen slider values and every call seen, so the next fix can aim at the right place.
+- Performance check moved lower in Settings, under Send report and Report uploads.
 
 ## v1.0.17
 - Report uploads: when you save the token from your phone, the Report uploads window on the handheld closes by itself and says "Report token saved". Before, it stayed open with the old status until you closed and reopened it.
