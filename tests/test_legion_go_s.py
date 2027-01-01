@@ -250,13 +250,19 @@ class SteamJsWithoutWebpack(unittest.TestCase):
         harness = r"""
 const calls = [];
 globalThis.window = globalThis;
-globalThis.SteamClient = { System: { Perf: {} }, Apps: {} };
+const subs = [];
 const mode = process.argv[1];
-const pa = { fps_limit: 50, is_fps_limit_enabled: true, display_refresh_manual_hz: 100 };
+globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { subs.push(cb); return { unregister() {} }; } } }, Apps: {} };
+// Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
+const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr" };
 const takes = (first) => mode === "truefirst" ? first === true : mode !== "ignore";
-const store = { msgSettingsPerApp: pa, msgLimits: { fps_limit_options: [0, 25, 33, 50, 100] },
-  SetFPSLimit: (a, b) => { calls.push(["fps", a, b]); if (takes(a)) pa.fps_limit = b; },
-  SetFPSLimitEnabled: (a) => { calls.push(["on", a]); if (mode !== "ignore") pa.is_fps_limit_enabled = a; } };
+const tell = () => { if (mode !== "silent") setTimeout(() => subs.forEach(f => f(new ArrayBuffer(8))), 20); };
+const store = { msgSettingsPerApp: pa,
+  msgLimits: { fps_limit_options: [15, 30, 60, 0], is_manual_display_refresh_rate_available: false, display_refresh_manual_hz_min: 0, display_refresh_manual_hz_max: 0, tdp_limit_min: 3, tdp_limit_max: 15 },
+  msgState: { current_game_id: "1030300", active_profile_game_id: "769" },
+  SetFPSLimit: (a, b) => { calls.push(["fps", a, b]); if (takes(a)) pa.fps_limit = b; tell(); },
+  SetFPSLimitEnabled: (a) => { calls.push(["on", a]); if (mode !== "ignore") pa.is_fps_limit_enabled = a; tell(); },
+  SetDisplayRefreshRateManualHz: (a, b) => calls.push(["hz", a, b]) };
 if (mode !== "dfl" && mode !== "none") window.SystemPerfStore = store;
 if (mode === "dfl") window.DFL = { findModuleExport: (t) => [{}, function f() {}, store].find(e => { try { return t(e); } catch { return false; } }) };
 eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify({ r: JSON.parse(r), calls })), e => console.log(JSON.stringify({ err: e.message, calls })));
@@ -265,29 +271,50 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         return json.loads(out)
 
     def test_fps_with_global_store(self):
-        res = self.run_js("global", self.expr("set_performance", {"fps_limit": 33, "_wait_ms": 200}))
-        self.assertEqual(res["calls"], [["fps", False, 33], ["on", True]])
-        self.assertEqual((res["r"]["now"]["fps_limit"], res["r"]["verified"]), (33, True))
+        res = self.run_js("global", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 300}))
+        self.assertEqual(res["calls"], [["fps", False, 30], ["on", True]])
+        self.assertEqual((res["r"]["now"]["fps_limit"], res["r"]["verified"]), (30, True))
+        self.assertEqual(res["r"]["profile"]["active_profile_game_id"], "769")
 
     def test_fps_with_decky_ui_lookup(self):
-        res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 25, "_wait_ms": 200}))
+        res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 15, "_wait_ms": 300}))
         self.assertEqual(res["r"]["applied"], ["fps_limit"])
 
     def test_fps_retries_other_form(self):
-        res = self.run_js("truefirst", self.expr("set_performance", {"fps_limit": 33, "_wait_ms": 200}))
-        self.assertEqual(res["r"]["now"]["fps_limit"], 33)
-        self.assertIn(["fps", True, 33], res["calls"])
+        res = self.run_js("truefirst", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 300}))
+        self.assertEqual(res["r"]["now"]["fps_limit"], 30)
+        self.assertIn(["fps", True, 30], res["calls"])
 
     def test_fps_that_never_takes_is_an_error(self):
         # v1.0.8 on the Legion: "changed" while the game still showed 50.
-        res = self.run_js("ignore", self.expr("set_performance", {"fps_limit": 33, "_wait_ms": 150}))
+        res = self.run_js("ignore", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 150}))
         self.assertIn("didn't take", res["err"])
         self.assertIn("50 FPS", res["err"])
 
-    def test_fps_not_offered(self):
+    def test_fps_not_offered_without_vrr(self):
         res = self.run_js("global", self.expr("set_performance", {"fps_limit": 40, "_wait_ms": 150}))
-        self.assertIn("isn't a cap Steam offers at 100 Hz", res["err"])
-        self.assertIn("25, 33, 50, 100", res["err"])
+        self.assertIn("isn't a cap Steam offers", res["err"])
+        self.assertIn("15, 30, 60", res["err"])
+        self.assertEqual(res["calls"], [])
+
+    def test_any_fps_with_vrr(self):
+        # Legion Go S: VRR on, so the Quick Access slider allows 57 though the list says 15/30/60.
+        res = self.run_js("vrr", self.expr("set_performance", {"fps_limit": 57, "_wait_ms": 300}))
+        self.assertEqual(res["r"]["now"]["fps_limit"], 57)
+        self.assertTrue(res["r"]["vrr"])
+
+    def test_store_change_without_steam_confirming(self):
+        res = self.run_js("silent", self.expr("set_performance", {"fps_limit": 30, "_wait_ms": 150}))
+        self.assertIn("didn't confirm", res["err"])
+
+    def test_refresh_unavailable_on_this_handheld(self):
+        res = self.run_js("global", self.expr("set_performance", {"refresh_hz": 90, "_wait_ms": 150}))
+        self.assertIn("refresh rate by hand", res["err"])
+        self.assertEqual(res["calls"], [])
+
+    def test_already_set(self):
+        res = self.run_js("vrr", self.expr("set_performance", {"fps_limit": 50, "_wait_ms": 150}))
+        self.assertEqual(res["r"]["applied"], ["fps_limit (already set)"])
         self.assertEqual(res["calls"], [])
 
     def test_readable_error_without_store(self):

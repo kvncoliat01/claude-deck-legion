@@ -273,8 +273,8 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
                        "fps_limit/refresh_hz apply to the current game's profile (or global profile). Every change is read back "
                        "from Steam; an error means it didn't take.",
         "schema": {
-            "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap. Must be one of the caps Steam offers at "
-                          "the current refresh rate (get_performance's limits.fps_limit_options)"},
+            "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap. Without VRR it must be one of the caps Steam offers "
+                          "(get_performance's limits.fps_limit_options); with VRR on (per_app.is_vrr_enabled) any value from 10 works"},
             "refresh_hz": {"type": "integer", "description": "Display refresh rate in Hz. The allowed range depends on the "
                            "handheld (Steam Deck LCD 40-60, OLED 45-90, Legion Go S up to 120); get_performance's limits has it"},
             "tdp_watts": {"type": "integer", "description": "TDP limit in watts; 0 disables the limit. The allowed range "
@@ -307,16 +307,30 @@ const has = (name) => p && typeof p[name] === "function";
 const need = (name) => { if (!has(name)) throw new Error(`This Steam version has no ${name}, so it can't be changed from here. Use the Quick Access menu's Performance tab`); };
 // Wait for Steam to show the change. The first argument of Steam's setters isn't documented and has
 // differed between builds, so when the usual call doesn't take, try the other form once.
-const until = async (check, ms = ARGS._wait_ms || 3000) => {
-  for (let t = 0; t <= ms; t += 50) { if (check(perApp())) return true; await sleep(50); }
+// Steam itself sends a state update (RegisterForStateChanges) after it applies a settings change; the
+// store's copy alone can change without Steam applying anything. So a change only counts once Steam
+// has sent an update since the write and that update shows the new value.
+let notices = 0, sub = null;
+try { sub = SteamClient.System.Perf.RegisterForStateChanges(() => { notices++; }); } catch {}
+const canConfirm = !!sub;
+const until = async (check, since, ms = ARGS._wait_ms || 3000) => {
+  for (let t = 0; t <= ms; t += 50) {
+    if ((!canConfirm || notices > since) && check(perApp())) return true;
+    await sleep(50);
+  }
   return false;
 };
 const apply = async (what, variants, check, describe) => {
+  if (check(perApp())) { done.push(what + " (already set)"); return true; }
+  let unconfirmed = false;
   for (const run of variants) {
+    const since = notices;
     try { await run(); } catch (e) { continue; }
-    if (await until(check)) { done.push(what); return true; }
+    if (await until(check, since)) { done.push(what); return true; }
+    if (check(perApp())) unconfirmed = true;
   }
-  failed.push(`${what}: Steam still shows ${describe(perApp())}`);
+  const now = perApp();
+  failed.push(`${what}: ${unconfirmed ? "Steam's settings copy changed, but Steam didn't confirm applying it" : "Steam still shows " + describe(now)}`);
   return false;
 };
 if (ARGS.per_game_profile != null) {
@@ -327,6 +341,8 @@ if (ARGS.per_game_profile != null) {
 }
 // Refresh rate before the FPS cap: the caps Steam offers depend on the refresh rate.
 if (ARGS.refresh_hz != null) {
+  if (limits().is_manual_display_refresh_rate_available === false)
+    throw new Error("This handheld doesn't let Steam set the refresh rate by hand (Steam reports manual refresh rate as unavailable), so it can't be changed from here");
   need("SetDisplayRefreshRateManualHz");
   const v = ARGS.refresh_hz;
   await apply("refresh_hz", [() => p.SetDisplayRefreshRateManualHz(false, v), () => p.SetDisplayRefreshRateManualHz(true, v), () => p.SetDisplayRefreshRateManualHz(v)],
@@ -339,7 +355,10 @@ if (ARGS.fps_limit != null) {
   if (v > 0) {
     need("SetFPSLimit");
     const opts = list(limits().fps_limit_options);
-    if (opts.length && !opts.includes(v)) {
+    // With variable refresh rate (VRR) on, Steam's FPS slider takes any value, not just the listed steps.
+    const vrr = !!perApp().is_vrr_enabled;
+    if (vrr && v < 10) throw new Error(`${v} FPS is too low for a cap; use 10 or more`);
+    if (!vrr && opts.length && !opts.includes(v)) {
       const hz = perApp().display_refresh_manual_hz;
       throw new Error(`${v} FPS isn't a cap Steam offers${hz ? ` at ${hz} Hz` : ""}. It offers ${opts.filter(n => n > 0).join(", ")} FPS; pick one of those, or change the refresh rate first.`);
     }
@@ -378,14 +397,18 @@ if (ARGS.tdp_watts != null) {
     if (ok || st.steamos_tdp_limit_enabled === undefined) done.push("tdp"); else failed.push(`tdp: Steam still shows ${st.steamos_tdp_limit} W`);
   }
 }
+try { sub && sub.unregister && sub.unregister(); } catch {}
 const s = steamSettings(), pa = perApp();
+const stateMsg = (fresh() && fresh().msgState) || {};
 if (failed.length) {
   throw new Error(`Steam didn't take the change (${failed.join("; ")}).` + (done.length ? ` These did change: ${done.join(", ")}.` : "")
     + " Set it in the Quick Access menu's Performance tab, and check whether the game uses its own profile there.");
 }
 return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enabled ? pa.fps_limit : 0, refresh_hz: pa.display_refresh_manual_hz,
          tdp_watts: pa.is_tdp_limit_enabled ? pa.tdp_limit : null, per_game_profile: pa.is_game_perf_profile_enabled },
-         per_app: pa, limits: limits(), tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
+         confirmed_by_steam: canConfirm, steam_updates_seen: notices,
+         profile: { current_game_id: stateMsg.current_game_id ?? fresh()?.nCurrentGameID, active_profile_game_id: stateMsg.active_profile_game_id ?? fresh()?.nActiveProfileGameID },
+         vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
     },
 }
