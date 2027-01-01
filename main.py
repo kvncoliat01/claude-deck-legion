@@ -982,7 +982,8 @@ class Plugin:
     def _folder_update(self):
         """updates/latest.json in this fork's repo -> {latest, url, sha256, notes}."""
         import urllib.request
-        req = urllib.request.Request(UPDATES_RAW + "latest.json", headers={"User-Agent": "claude-deck",
+        # The query string skips GitHub's few-minute cache of raw files.
+        req = urllib.request.Request(UPDATES_RAW + f"latest.json?t={int(time.time())}", headers={"User-Agent": "claude-deck",
                                                                            "Cache-Control": "no-cache"})
         with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
             info = json.loads(r.read(65536))

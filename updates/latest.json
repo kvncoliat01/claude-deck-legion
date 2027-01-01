@@ -1,6 +1,6 @@
 {
   "version": "1.0.2",
   "zip": "claude-deck-1.0.2.zip",
-  "sha256": "566e63055540257a9915423ba5f93cfd346acc44ce8ffa36d8eeb7548df2800e",
+  "sha256": "65587cc01e46a6a3bbcf5aad0a9cb38d9e03b0be8a943cdddadfc0e5292397f5",
   "notes": "Hold-to-ask answers now pop up over the game on the Legion Go S: the answer also goes out as a Steam notification (Settings > Answer pop-up in games). Notifications show again while you play."
 }
