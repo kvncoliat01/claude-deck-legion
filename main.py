@@ -536,6 +536,8 @@ class Plugin:
         self.recorder.mic = self.mic
         self.chords = deck_tools.ChordWatcher(self._ptt_down, self._ptt_up, decky.logger.info)
         self.approval_buttons = deck_tools.ApprovalButtons()
+        self.input_block = deck_tools.InputBlocker(lambda m: decky.logger.info("approval: %s", m))
+        self.input_for = set()  # approvals shown over the game that hold the game's input
         self.chords.on_words = self._approval_keys
         self._bind_chords()
         self.chords.start()
@@ -545,10 +547,22 @@ class Plugin:
         decky.logger.info("Claude plugin loaded (session %s)", self.session_id)
 
     async def _unload(self):
-        await self.chords.stop()
-        await self.recorder.cancel()
-        await self.speaker.stop()
-        await self._kill()
+        # Decky force-closes a plugin that takes more than 5 s to stop, so everything stops at once
+        # with a shared time limit (v1.0.21; before, the steps ran one after another).
+        try:
+            self.input_block.release("Claude stopped")
+        except Exception:
+            pass
+        steps = [self.chords.stop(), self.recorder.cancel(), self.speaker.stop(), self._kill()]
+        try:
+            await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 3.5)
+        except asyncio.TimeoutError:
+            decky.logger.info("unload: still stopping after 3.5 s")
+            if self.proc and self.proc.returncode is None:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
 
     # --- persistence ---------------------------------------------------------
     def _load(self):
@@ -905,6 +919,30 @@ class Plugin:
         decky.logger.info("ui: %s", str(msg)[:300])
         return True
 
+    async def hold_game_input(self, rid, on):
+        """The frontend shows (on) or closes (off) an approval pop-up over the game. While one is up,
+        the game gets no controller input, so Y1 + A only answers the pop-up (v1.0.21)."""
+        if on and rid in self.asks:
+            self.input_for.add(rid)
+            msg = self.input_block.hold()
+            asyncio.get_running_loop().call_later(self.input_block.MAX_HOLD + 1, self._input_check)
+            return msg
+        self.input_for.discard(rid)
+        await self._input_release_if_done("pop-up closed")
+        return "released"
+
+    async def _input_release_if_done(self, why):
+        self.input_for &= set(self.asks)
+        if not self.input_for and self.input_block.active:
+            await asyncio.sleep(0.25)  # let the answering press finish first
+            if not self.input_for:
+                self.input_block.release(why)
+
+    def _input_check(self):
+        if self.input_block.expired():
+            self.input_for.clear()
+            self.input_block.release(f"no answer after {self.input_block.MAX_HOLD} s")
+
     async def _approval_keys(self, lo, hi):
         """Y1 + A allows, Y1 + B denies the oldest pending tool approval (v1.0.21): over a game the
         pop-up shows but touches go to the game on the Legion Go S. Only a press made after the card
@@ -949,6 +987,7 @@ class Plugin:
             label = {"allow": "Approved", "always": "Approved for this chat", "deny": "Denied"}[decision]
             await self._push("perm", f"{label}: {card['title']}", ok=decision != "deny")
         await decky.emit("claude_ask_done", rid)
+        asyncio.ensure_future(self._input_release_if_done("answered"))
         return True
 
     async def set_mode(self, mode):
@@ -1758,6 +1797,7 @@ class Plugin:
             for rid in list(self.asks):
                 self.asks.pop(rid)
                 await decky.emit("claude_ask_done", rid)
+            await self._input_release_if_done("stopped")
             if (self.inflight or self.turn_active) and not self.stopping:
                 msg = stderr_tail.decode(errors="replace").strip() or f"Claude exited with code {proc.returncode}"
                 if _AUTH_RE.search(msg):
@@ -1794,6 +1834,7 @@ class Plugin:
             rid = ev.get("request_id")
             if self.asks.pop(rid, None):  # answered elsewhere (e.g. on the phone)
                 await decky.emit("claude_ask_done", rid)
+                await self._input_release_if_done("answered elsewhere")
         elif t == "rate_limit_event":
             self.usage = ev.get("rate_limit_info")
             self._save()

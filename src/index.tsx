@@ -83,6 +83,7 @@ type Voice = "off" | "voice" | "always";
 const getState = callable<[], State>("get_state");
 const uiLog = callable<[msg: string], boolean>("ui_log");
 const logUi = (msg: string) => void uiLog(msg).catch(() => {});
+const holdGameInput = callable<[id: string, on: boolean], string>("hold_game_input");
 const send = callable<[prompt: string, context: Record<string, string>, screenshot: string | null, spoken: boolean], boolean>("send");
 const setVoiceCall = callable<[voice: Voice], boolean>("set_voice");
 const stopSpeaking = callable<[], boolean>("stop_speaking");
@@ -327,8 +328,16 @@ function AskOverGame() {
     const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-deny]")?.focus(), 60);
     return () => clearTimeout(t);
   }, [ask?.id]);
+  const showing = !!ask && askPopup;
+  useStoreComposition(2 /* Overlay with input */, showing, `approval ${ask?.id.slice(-6) ?? ""}`);
   useEffect(() => {
-    if (ask && askPopup) logUi(`approval ${ask.id.slice(-6)}: over-game card drawn (${compositionHook() ? "over-game hook found" : "no over-game hook, may sit behind the game"})`);
+    if (!ask || !askPopup) return;
+    compositionDiag();
+    const id = ask.id;
+    logUi(`approval ${id.slice(-6)}: over-game card drawn (${compositionHook() ? "over-game hook" : compositionStore() ? "Steam's store" : "no hook or store"})`);
+    // The game gets no controller input while the card is up, so Y1 + A only answers it.
+    holdGameInput(id, true).then((m) => logUi(`approval ${id.slice(-6)}: ${m}`)).catch((e) => logUi(`approval ${id.slice(-6)}: hold input failed: ${e}`));
+    return () => void holdGameInput(id, false).catch(() => {});
   }, [ask?.id]);
   if (!ask || !askPopup) return null;
   const title = ask.title || ask.description || `Use ${ask.tool}`;
@@ -1573,6 +1582,58 @@ function pttTick() {
       pttSet("answer", Math.min(20000, Math.max(6000, words * 330)));
     }
   }
+}
+
+/** Steam's store behind the over-game hook (v1.0.21): on the Legion the hook itself isn't found, so
+ *  the pop-up drew without taking input. The store object with Add/Remove...CompositionStateRequest
+ *  is found instead and asked directly, the way the hook does. */
+let compStore: any | null | undefined;
+function compositionStore() {
+  if (compStore === undefined) {
+    try {
+      compStore =
+        findModuleExport((e: any) => e && typeof e === "object" && typeof e.AddMinimumCompositionStateRequest === "function" && typeof e.RemoveMinimumCompositionStateRequest === "function") ?? null;
+    } catch {
+      compStore = null;
+    }
+  }
+  return compStore;
+}
+
+let compDiagDone = false;
+function compositionDiag() {
+  if (compDiagDone) return;
+  compDiagDone = true;
+  const st = compositionStore();
+  const src = (f: any) => (typeof f === "function" ? f.toString().replace(/\s+/g, " ").slice(0, 160) : "none");
+  logUi(`over-game hook ${compositionHook() ? "found" : "not found"}; store ${st ? "found" : "not found"}` + (st ? `; Add: ${src(st.AddMinimumCompositionStateRequest)}; Change: ${src(st.ChangeMinimumCompositionStateRequest)}` : ""));
+}
+
+/** Asks the store for a composition state while mounted; returns how it went, for the log. */
+function useStoreComposition(state: number, on: boolean, tag: string) {
+  useEffect(() => {
+    if (!on || compositionHook()) return;
+    const st = compositionStore();
+    if (!st) {
+      logUi(`${tag}: no over-game hook or store, the pop-up can't take input from the game`);
+      return;
+    }
+    let handle: any;
+    try {
+      handle = st.AddMinimumCompositionStateRequest(state);
+      logUi(`${tag}: over-game input via Steam's store (handle ${typeof handle})`);
+    } catch (e) {
+      logUi(`${tag}: store request failed: ${e}`);
+      return;
+    }
+    return () => {
+      try {
+        st.RemoveMinimumCompositionStateRequest(handle);
+      } catch (e) {
+        logUi(`${tag}: store release failed: ${e}`);
+      }
+    };
+  }, [on, state]);
 }
 
 let useComposition: ((state: number, name: string) => void) | null | undefined;

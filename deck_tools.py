@@ -1050,6 +1050,114 @@ def find_controller():
     return p.path if p else None
 
 
+# --- keep the game from seeing controller presses while an approval waits (v1.0.21) --------------
+# Steam turns the controller into a virtual gamepad (uinput) that the game reads. While an approval
+# pop-up is up over a game, Claude takes that gamepad for itself with EVIOCGRAB, so Y1 + A answers
+# the pop-up and the game gets nothing. Claude still reads the real controller through hidraw, so the
+# chord keeps working. The grab ends when the approval is answered or dismissed, after MAX_HOLD
+# seconds at most, and when Claude stops; closing the file ends it even if Claude crashes.
+EVIOCGRAB = 0x40044590
+BTN_SOUTH = 0x130
+
+
+def _has_key(caps_hex, code):
+    words = caps_hex.split()
+    bits = 64 if any(len(w) > 8 for w in words) else 32
+    i, b = divmod(code, bits)
+    if i >= len(words):
+        return False
+    return bool(int(words[-1 - i], 16) >> b & 1)
+
+
+def find_virtual_gamepads(sysfs="/sys/class/input"):
+    """Steam's virtual gamepads: made by software (under devices/virtual), with a gamepad A button."""
+    found = []
+    for ev in sorted(glob.glob(os.path.join(sysfs, "event*"))):
+        dev = os.path.join(ev, "device")
+        try:
+            name = open(os.path.join(dev, "name")).read().strip()
+            caps = open(os.path.join(dev, "capabilities", "key")).read().strip()
+        except OSError:
+            continue
+        virtual = "/virtual/" in os.path.realpath(dev) + "/"
+        low = name.lower()
+        if not virtual or not _has_key(caps, BTN_SOUTH) or any(w in low for w in ("keyboard", "mouse", "touch")):
+            continue
+        found.append(("/dev/input/" + os.path.basename(ev), name))
+    return found
+
+
+class InputBlocker:
+    MAX_HOLD = 180
+
+    def __init__(self, log=None, ioctl=None, find=None):
+        self.log = log or (lambda m: None)
+        self.fds = {}
+        self.since = 0
+        self._ioctl = ioctl
+        self._find = find or find_virtual_gamepads
+
+    def _grab(self, fd, on):
+        if self._ioctl:
+            return self._ioctl(fd, EVIOCGRAB, 1 if on else 0)
+        import fcntl
+        return fcntl.ioctl(fd, EVIOCGRAB, 1 if on else 0)
+
+    @property
+    def active(self):
+        return bool(self.fds)
+
+    def hold(self):
+        """Grab every virtual gamepad. Returns a line for the log."""
+        if self.fds:
+            return f"game input already held ({len(self.fds)})"
+        pads, got, errs = self._find(), [], []
+        for path, name in pads:
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as e:
+                errs.append(f"{name} {path}: {e.strerror or e}")
+                continue
+            try:
+                self._grab(fd, True)
+            except OSError as e:
+                os.close(fd)
+                errs.append(f"{name} {path}: grab {e.strerror or e}")
+                continue
+            self.fds[path] = fd
+            got.append(f"{name} {path}")
+        self.since = time.time()
+        msg = f"game input held: {', '.join(got) or 'none'}" + (f"; failed: {'; '.join(errs)}" if errs else "") + ("" if pads else " (no virtual gamepad found)")
+        self.log(msg)
+        return msg
+
+    def drain(self):
+        for fd in list(self.fds.values()):
+            try:
+                while os.read(fd, 4096):
+                    pass
+            except OSError:
+                pass
+
+    def release(self, why=""):
+        if not self.fds:
+            return
+        for fd in self.fds.values():
+            try:
+                self._grab(fd, False)
+            except OSError:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.log(f"game input released ({len(self.fds)}){': ' + why if why else ''}")
+        self.fds = {}
+
+    def expired(self):
+        return bool(self.fds) and time.time() - self.since > self.MAX_HOLD
+
+
 # Approval buttons (v1.0.21): over a game the Allow/Deny pop-up can't take touches on the Legion Go S,
 # so a pending approval can be answered with the controller. The back paddle has to be held, so a
 # plain A or B meant for the game never answers it. (low, high) masks: Y1/L4 + A, Y1/L4 + B.

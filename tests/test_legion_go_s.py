@@ -848,6 +848,69 @@ class ApprovalWaitsForPanel(unittest.TestCase):
         self.assertIn('"approval %s answered', src)
 
 
+class BlockGameInput(unittest.TestCase):
+    """test4: the Y1 + A press also reached the game; the virtual gamepad is grabbed while the card is up."""
+
+    def _sysfs(self, root, n, name, virtual, caps):
+        real = os.path.join(root, "devices", "virtual" if virtual else "pci0", f"input{n}")
+        os.makedirs(os.path.join(real, "capabilities"))
+        open(os.path.join(real, "name"), "w").write(name + "\n")
+        open(os.path.join(real, "capabilities", "key"), "w").write(caps + "\n")
+        ev = os.path.join(root, "class", f"event{n}")
+        os.makedirs(ev)
+        os.symlink(real, os.path.join(ev, "device"))
+
+    def test_finds_only_virtual_gamepads(self):
+        root = tempfile.mkdtemp()
+        pad = "7fdb000000000000 0 0 0 0"  # 64-bit words, BTN_SOUTH (0x130) is word 4 bit 48
+        words = ["0"] * 5
+        words[0] = format(1 << (0x130 - 256), "x")
+        pad = " ".join(words)
+        self._sysfs(root, 1, "Microsoft X-Box 360 pad 0", True, pad)
+        self._sysfs(root, 2, "Lenovo Legion Go S", False, pad)
+        self._sysfs(root, 3, "Steam Deck Keyboard", True, pad)
+        self._sysfs(root, 4, "Some mouse", True, "70000 0 0 0 0")
+        found = dt.find_virtual_gamepads(os.path.join(root, "class"))
+        self.assertEqual(found, [("/dev/input/event1", "Microsoft X-Box 360 pad 0")])
+
+    def test_has_key_32bit_words(self):
+        words = ["0"] * 10
+        words[0] = format(1 << (0x130 - 9 * 32), "x")
+        self.assertTrue(dt._has_key(" ".join(words), 0x130))
+        self.assertFalse(dt._has_key("0", 0x130))
+
+    def test_hold_and_release(self):
+        calls, logs = [], []
+        r, w = os.pipe()
+        os.close(w)
+        path = f"/proc/self/fd/{r}"
+        b = dt.InputBlocker(logs.append, ioctl=lambda fd, req, on: calls.append((req, on)), find=lambda: [(path, "pad")])
+        self.assertIn("game input held: pad", b.hold())
+        self.assertTrue(b.active)
+        self.assertEqual(calls, [(dt.EVIOCGRAB, 1)])
+        b.release("answered")
+        self.assertFalse(b.active)
+        self.assertEqual(calls[-1], (dt.EVIOCGRAB, 0))
+        self.assertIn("released", logs[-1])
+        os.close(r)
+
+    def test_nothing_found_is_logged(self):
+        b = dt.InputBlocker(None, ioctl=lambda *a: None, find=lambda: [])
+        self.assertIn("no virtual gamepad found", b.hold())
+        self.assertFalse(b.active)
+
+    def test_frontend_holds_and_uses_store(self):
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn('callable<[id: string, on: boolean], string>("hold_game_input")', src)
+        self.assertIn("AddMinimumCompositionStateRequest(state)", src)
+        self.assertIn("holdGameInput(id, false)", src)
+
+    def test_unload_is_bounded(self):
+        src = open(os.path.join(ROOT, "main.py")).read()
+        i = src.index("async def _unload")
+        self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 900])
+
+
 class ApprovalByController(unittest.TestCase):
     """v1.0.21: over a game the pop-up showed but touches went to the game; Y1 + A / Y1 + B answer it."""
 
