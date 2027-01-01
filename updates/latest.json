@@ -1,6 +1,6 @@
 {
   "version": "1.0.3",
   "zip": "claude-deck-1.0.3.zip",
-  "sha256": "a9ce1de6d593d52c20872a66bb7ba41c0443b5b87c62f85f296d048593f74fe7",
+  "sha256": "f8c3c162de54c8045a799430ff37e88c66c09cea63569162f49f8c24ae56fa08",
   "notes": "Legion Go S checks: refresh rate and TDP changes respect the handheld own limits (up to 120 Hz), TDP uses the per-game profile, battery found by type, Claude says handheld instead of Deck. Includes the in-game answer pop-up from 1.0.2."
 }

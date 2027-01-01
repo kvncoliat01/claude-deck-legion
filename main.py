@@ -987,11 +987,20 @@ class Plugin:
     def _folder_update(self):
         """updates/latest.json in this fork's repo -> {latest, url, sha256, notes}."""
         import urllib.request
-        # The query string skips GitHub's few-minute cache of raw files.
-        req = urllib.request.Request(UPDATES_RAW + f"latest.json?t={int(time.time())}", headers={"User-Agent": "claude-deck",
-                                                                           "Cache-Control": "no-cache"})
-        with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
-            info = json.loads(r.read(65536))
+        # GitHub's API gives the file as it is now; raw.githubusercontent.com can lag a few minutes
+        # behind a push, so it's only the fallback (the API allows 60 checks an hour without a token).
+        info, err = None, None
+        for url, accept in ((f"https://api.github.com/repos/{REPO}/contents/updates/latest.json", "application/vnd.github.raw+json"),
+                            (UPDATES_RAW + f"latest.json?t={int(time.time())}", "application/json")):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "claude-deck", "Accept": accept})
+                with urllib.request.urlopen(req, timeout=15, context=_ssl()) as r:
+                    info = json.loads(r.read(65536))
+                break
+            except Exception as e:
+                err = err or e
+        if info is None:
+            raise err
         name = str(info.get("zip", ""))
         if not UPDATE_ZIP_RE.match(name):
             raise RuntimeError(f"latest.json names \"{name}\"; it should be a bare file name like claude-deck-1.0.1.zip")
