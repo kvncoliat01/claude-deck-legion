@@ -1,0 +1,15 @@
+{
+  "name": "Claude",
+  "author": "Ryan Reid (fork: kvncoliat01)",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "ai",
+      "assistant",
+      "voice"
+    ],
+    "description": "Your Claude Code in the Quick Access menu: look at your game, talk it through, and control your Deck.",
+    "image": "https://raw.githubusercontent.com/kvncoliat01/claude-deck-legion/master/docs/media/banner.png"
+  }
+}

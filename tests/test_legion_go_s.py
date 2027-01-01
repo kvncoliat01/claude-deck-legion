@@ -806,6 +806,24 @@ class ReportUploads(unittest.TestCase):
                 self.p._upload_report("oops " + tok, "y.json")
 
 
+class TestBuildVersion(unittest.TestCase):
+    """A test build (1.0.21-test) shows its own version and never blocks the real release."""
+
+    def test_order(self):
+        sys.modules.pop("main", None)
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        import main
+        v = main._version_tuple
+        self.assertLess(v("1.0.20"), v("1.0.21-test"))
+        self.assertLess(v("1.0.21-test"), v("1.0.21"))
+        self.assertLess(v("1.0.21-test"), v("1.0.22"))
+        self.assertEqual(v("1.0.21"), (1, 0, 21, 0))
+        self.assertLess(v("1.0.9"), v("1.0.10"))
+
+
 class ApprovalByController(unittest.TestCase):
     """v1.0.21: over a game the pop-up showed but touches went to the game; Y1 + A / Y1 + B answer it."""
 

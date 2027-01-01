@@ -446,7 +446,12 @@ class CodeDrop:
 
 
 def _version_tuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:4])
+    """"1.0.21" -> (1, 0, 21, 0). A test build like "1.0.21-test" sorts just below its release,
+    (1, 0, 21, -1), so the update check still offers the real 1.0.21 over it."""
+    core, _, tag = (v or "").strip().partition("-")
+    nums = [int(x) for x in re.findall(r"\d+", core)[:3]]
+    nums += [0] * (3 - len(nums))
+    return tuple(nums) + ((-1,) if tag else (0,))
 
 
 def _update_error(e):
