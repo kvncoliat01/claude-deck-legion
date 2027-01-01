@@ -3,6 +3,9 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.12
+- Version bump only: the same code as v1.0.11, released as v1.0.12.
+
 ## v1.0.11
 Built from a Performance check report from a Legion Go S (VRR on, default profile, 15/30/60 FPS steps, TDP 3-15 W, no manual refresh rate).
 - An FPS cap, refresh rate or TDP change only counts once Steam itself sends a state update after the change that shows the new value. If only Steam's local copy changed, Claude says Steam didn't confirm applying it.
