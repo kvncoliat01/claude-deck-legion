@@ -3,6 +3,11 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.9
+- Fixed: changing the FPS cap could say it worked while the game kept its old cap (seen on the Legion Go S at 50 FPS). Every FPS cap, refresh rate and TDP change is now read back from Steam, and Claude only says it worked when Steam shows the new value; otherwise it says plainly that it didn't take and what Steam still shows.
+- When Steam's usual call doesn't take, the other form of it is tried once.
+- The FPS cap must be one Steam offers at the current refresh rate (the same list as the Quick Access slider); Claude now says which caps are on offer instead of sending one Steam ignores. The refresh rate is set before the FPS cap when both change.
+
 ## v1.0.8
 - Fixed: changing the FPS cap (and every other Steam tool) failed on newer SteamOS with "Cannot read properties of undefined (reading 'push')". Newer Steam builds no longer have the webpack global the tools looked up first; they now look it up only when it exists and fall back to Decky's own module search.
 - Claude connects to the same Steam UI tab Decky uses, when Steam shows more than one.

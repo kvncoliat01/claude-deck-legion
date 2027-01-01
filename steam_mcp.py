@@ -262,9 +262,11 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
     },
     "set_performance": {
         "description": "Change Game Mode performance settings. Omit a field to leave it unchanged. "
-                       "fps_limit/refresh_hz apply to the current game's profile (or global profile).",
+                       "fps_limit/refresh_hz apply to the current game's profile (or global profile). Every change is read back "
+                       "from Steam; an error means it didn't take.",
         "schema": {
-            "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap"},
+            "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap. Must be one of the caps Steam offers at "
+                          "the current refresh rate (get_performance's limits.fps_limit_options)"},
             "refresh_hz": {"type": "integer", "description": "Display refresh rate in Hz. The allowed range depends on the "
                            "handheld (Steam Deck LCD 40-60, OLED 45-90, Legion Go S up to 120); get_performance's limits has it"},
             "tdp_watts": {"type": "integer", "description": "TDP limit in watts; 0 disables the limit. The allowed range "
@@ -273,48 +275,109 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
             "perf_overlay_level": {"type": "integer", "description": "Performance overlay level 0-4"},
         },
         "js": r"""
-const p = perfStore();
-const done = [];
-// Check values against this handheld's own limits (they differ between Steam Deck models and
-// the Legion Go S), so a Deck-sized value is never forced onto another screen or chip.
-const lim = p?.msgLimits || {};
+// Steam's performance store: setters on it, and the running game's active profile in msgSettingsPerApp.
+// Each change is read back from the store afterwards and only reported as done when Steam shows it
+// (v1.0.8 on the Legion Go S reported an FPS cap that never took).
+let p = perfStore();
+const fresh = () => perfStore() || p;
+const perApp = () => (fresh() && fresh().msgSettingsPerApp) || {};
+const limits = () => (fresh() && fresh().msgLimits) || {};
+const list = (x) => { try { return Array.from(x || []).map(Number).filter(n => !isNaN(n)); } catch { return []; } };
+const done = [], failed = [];
 const range = (v, lo, hi, what, unit) => {
   if (v > 0 && lo != null && hi != null && hi > 0 && (v < lo || v > hi))
     throw new Error(`${what} ${v}${unit} is outside this handheld's range (${lo}-${hi}${unit})`);
 };
-if (ARGS.refresh_hz != null) range(ARGS.refresh_hz, lim.display_refresh_manual_hz_min, lim.display_refresh_manual_hz_max, "Refresh rate", " Hz");
-if (ARGS.tdp_watts != null) range(ARGS.tdp_watts, lim.tdp_limit_min, lim.tdp_limit_max, "TDP", " W");
-const needsPerf = ["fps_limit", "refresh_hz", "per_game_profile", "perf_overlay_level"].some(k => ARGS[k] != null);
+const lim0 = limits();
+if (ARGS.refresh_hz != null) range(ARGS.refresh_hz, lim0.display_refresh_manual_hz_min, lim0.display_refresh_manual_hz_max, "Refresh rate", " Hz");
+if (ARGS.tdp_watts != null) range(ARGS.tdp_watts, lim0.tdp_limit_min, lim0.tdp_limit_max, "TDP", " W");
+const needsPerf = ["fps_limit", "refresh_hz", "per_game_profile", "perf_overlay_level"].some(k => ARGS[k] != null)
+  || (ARGS.tdp_watts != null && p && typeof p.SetTDPLimit === "function");
 if (needsPerf && !(SteamClient.System && SteamClient.System.Perf)) throw new Error("Steam's performance controls are only available in Game Mode");
 if (needsPerf && !p) throw new Error("Steam's performance settings weren't found on this Steam version. Set it in the Quick Access menu's Performance tab instead");
-const call = (name, ...a) => {
-  if (typeof p[name] !== "function") throw new Error(`This Steam version has no ${name}, so it can't be changed from here. Use the Quick Access menu's Performance tab`);
-  return p[name](...a);
+const has = (name) => p && typeof p[name] === "function";
+const need = (name) => { if (!has(name)) throw new Error(`This Steam version has no ${name}, so it can't be changed from here. Use the Quick Access menu's Performance tab`); };
+// Wait for Steam to show the change. The first argument of Steam's setters isn't documented and has
+// differed between builds, so when the usual call doesn't take, try the other form once.
+const until = async (check, ms = ARGS._wait_ms || 3000) => {
+  for (let t = 0; t <= ms; t += 50) { if (check(perApp())) return true; await sleep(50); }
+  return false;
 };
-if (ARGS.per_game_profile != null) { call("SetGameSpecificProfileEnabled", ARGS.per_game_profile); done.push("per_game_profile"); await sleep(300); }
-if (ARGS.fps_limit != null) {
-  if (ARGS.fps_limit > 0) { call("SetFPSLimit", false, ARGS.fps_limit); call("SetFPSLimitEnabled", true); }
-  else call("SetFPSLimitEnabled", false);
-  done.push("fps_limit");
+const apply = async (what, variants, check, describe) => {
+  for (const run of variants) {
+    try { await run(); } catch (e) { continue; }
+    if (await until(check)) { done.push(what); return true; }
+  }
+  failed.push(`${what}: Steam still shows ${describe(perApp())}`);
+  return false;
+};
+if (ARGS.per_game_profile != null) {
+  need("SetGameSpecificProfileEnabled");
+  await apply("per_game_profile", [() => p.SetGameSpecificProfileEnabled(ARGS.per_game_profile)],
+    s => s.is_game_perf_profile_enabled === undefined || !!s.is_game_perf_profile_enabled === !!ARGS.per_game_profile,
+    s => s.is_game_perf_profile_enabled ? "a per-game profile" : "the default profile");
 }
-if (ARGS.refresh_hz != null) { call("SetDisplayRefreshRateManualHz", false, ARGS.refresh_hz); done.push("refresh_hz"); }
-if (ARGS.perf_overlay_level != null) { call("SetPerfOverlayLevel", ARGS.perf_overlay_level); done.push("perf_overlay_level"); }
-if (ARGS.tdp_watts != null) {
-  if (p && typeof p.SetTDPLimitEnabled === "function" && typeof p.SetTDPLimit === "function") {
-    // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
-    if (ARGS.tdp_watts > 0) { p.SetTDPLimit(false, ARGS.tdp_watts); p.SetTDPLimitEnabled(true); }
-    else p.SetTDPLimitEnabled(false);
-    done.push("tdp (profile)");
+// Refresh rate before the FPS cap: the caps Steam offers depend on the refresh rate.
+if (ARGS.refresh_hz != null) {
+  need("SetDisplayRefreshRateManualHz");
+  const v = ARGS.refresh_hz;
+  await apply("refresh_hz", [() => p.SetDisplayRefreshRateManualHz(false, v), () => p.SetDisplayRefreshRateManualHz(true, v), () => p.SetDisplayRefreshRateManualHz(v)],
+    s => s.display_refresh_manual_hz === undefined || Number(s.display_refresh_manual_hz) === v,
+    s => `${s.display_refresh_manual_hz} Hz`);
+}
+if (ARGS.fps_limit != null) {
+  need("SetFPSLimitEnabled");
+  const v = ARGS.fps_limit;
+  if (v > 0) {
+    need("SetFPSLimit");
+    const opts = list(limits().fps_limit_options);
+    if (opts.length && !opts.includes(v)) {
+      const hz = perApp().display_refresh_manual_hz;
+      throw new Error(`${v} FPS isn't a cap Steam offers${hz ? ` at ${hz} Hz` : ""}. It offers ${opts.filter(n => n > 0).join(", ")} FPS; pick one of those, or change the refresh rate first.`);
+    }
+    await apply("fps_limit", [
+      () => { p.SetFPSLimit(false, v); p.SetFPSLimitEnabled(true); },
+      () => { p.SetFPSLimit(true, v); p.SetFPSLimitEnabled(true); },
+      () => { p.SetFPSLimit(v); p.SetFPSLimitEnabled(true); },
+    ], s => !!s.is_fps_limit_enabled && Number(s.fps_limit) === v,
+      s => s.is_fps_limit_enabled ? `a ${s.fps_limit} FPS cap` : "no FPS cap");
   } else {
-    if (ARGS.tdp_watts > 0) { await setSetting("steamos_tdp_limit_enabled", true); await setSetting("steamos_tdp_limit", ARGS.tdp_watts); }
-    else await setSetting("steamos_tdp_limit_enabled", false);
-    done.push("tdp");
+    await apply("fps_limit", [() => p.SetFPSLimitEnabled(false), () => p.SetFPSLimitEnabled(false, false)],
+      s => !s.is_fps_limit_enabled, s => `a ${s.fps_limit} FPS cap`);
   }
 }
-await sleep(500);
-const s = steamSettings();
-return { applied: done, per_app: p?.msgSettingsPerApp, limits: p?.msgLimits,
-         tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
+if (ARGS.perf_overlay_level != null) {
+  need("SetPerfOverlayLevel");
+  p.SetPerfOverlayLevel(ARGS.perf_overlay_level);
+  done.push("perf_overlay_level");
+}
+if (ARGS.tdp_watts != null) {
+  const v = ARGS.tdp_watts;
+  if (has("SetTDPLimitEnabled") && has("SetTDPLimit")) {
+    // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
+    if (v > 0) await apply("tdp", [
+      () => { p.SetTDPLimit(false, v); p.SetTDPLimitEnabled(true); },
+      () => { p.SetTDPLimit(true, v); p.SetTDPLimitEnabled(true); },
+      () => { p.SetTDPLimit(v); p.SetTDPLimitEnabled(true); },
+    ], s => !!s.is_tdp_limit_enabled && Number(s.tdp_limit) === v, s => s.is_tdp_limit_enabled ? `a ${s.tdp_limit} W TDP limit` : "no TDP limit");
+    else await apply("tdp", [() => p.SetTDPLimitEnabled(false)], s => !s.is_tdp_limit_enabled, s => `a ${s.tdp_limit} W TDP limit`);
+  } else {
+    if (v > 0) { await setSetting("steamos_tdp_limit_enabled", true); await setSetting("steamos_tdp_limit", v); }
+    else await setSetting("steamos_tdp_limit_enabled", false);
+    await sleep(500);
+    const st = steamSettings();
+    const ok = v > 0 ? st.steamos_tdp_limit_enabled && Number(st.steamos_tdp_limit) === v : !st.steamos_tdp_limit_enabled;
+    if (ok || st.steamos_tdp_limit_enabled === undefined) done.push("tdp"); else failed.push(`tdp: Steam still shows ${st.steamos_tdp_limit} W`);
+  }
+}
+const s = steamSettings(), pa = perApp();
+if (failed.length) {
+  throw new Error(`Steam didn't take the change (${failed.join("; ")}).` + (done.length ? ` These did change: ${done.join(", ")}.` : "")
+    + " Set it in the Quick Access menu's Performance tab, and check whether the game uses its own profile there.");
+}
+return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enabled ? pa.fps_limit : 0, refresh_hz: pa.display_refresh_manual_hz,
+         tdp_watts: pa.is_tdp_limit_enabled ? pa.tdp_limit : null, per_game_profile: pa.is_game_perf_profile_enabled },
+         per_app: pa, limits: limits(), tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
     },
 }
