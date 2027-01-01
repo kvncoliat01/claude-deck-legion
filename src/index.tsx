@@ -1684,32 +1684,45 @@ async function onScreenshot() {
   }
 }
 
-const batteryWarned = new Set<number>(); // games we already offered help for this session
+// Low-battery offer (v1.0.16): once per drop below 20%, armed again after charging or going back
+// above 25%. On the Legion Go S, Steam sends battery updates in bursts, and in v1.0.15 each one got
+// past the check while the battery state was still being read, so the notice kept coming back.
+let batteryLow = false; // offered for this drop already (or checking right now)
 
-/** Low battery mid-game: offer to stretch it (once per game per session, only when discharging). */
-async function onBattery(b: { flLevel?: number; nSecondsRemaining?: number }) {
+async function onBattery(b: { flLevel?: number; nSecondsRemaining?: number; eACState?: number }) {
+  const level = b.flLevel ?? 1;
+  if (level >= 0.25) {
+    batteryLow = false;
+    return;
+  }
   const app = Router.MainRunningApp;
-  if (!app || (b.flLevel ?? 1) > 0.2 || batteryWarned.has(Number(app.appid))) return;
+  if (!app || level > 0.2 || batteryLow) return;
+  batteryLow = true; // before any await, so a burst of updates can't each show the notice
   const state = (await batteryStatus().catch(() => null)) ?? "";
   // Only when it's running on battery. If the battery's status can't be read, trust Steam's warning.
-  if (state && !/discharging/i.test(state)) return;
-  batteryWarned.add(Number(app.appid));
-  const pct = Math.round((b.flLevel ?? 0) * 100);
+  if (state && !/discharging/i.test(state)) {
+    batteryLow = false; // plugged in: offer again if it drops on battery later
+    return;
+  }
+  const pct = Math.round(level * 100);
   const mins = b.nSecondsRemaining && b.nSecondsRemaining > 0 ? Math.round(b.nSecondsRemaining / 60) : null;
+  const game = app.display_name;
+  const appid = app.appid;
+  let asked = false;
   toaster.toast({
     title: `Battery ${pct}%${mins ? ` · about ${mins} min left` : ""}`,
     body: "Tap and Claude will stretch it for this game.",
     icon: <Icon name="gauge" size={20} color={themeById(theme).accent} />,
     duration: 8000,
     onClick: () => {
-      openChatFromToast();
-      setTimeout(
-        () =>
-          submit(
-            `My battery is at ${pct}%${mins ? ` with about ${mins} minutes left` : ""} while playing ${app.display_name} (appid ${app.appid}). Stretch it: lower the FPS cap, refresh rate or TDP sensibly for this game, then tell me in one line what you changed and roughly how much longer it should last.`,
-          ),
-        600,
+      if (asked) return; // one request per notice, however many taps
+      asked = true;
+      // Send right away: over a game the chat may not open, and the answer and any approval
+      // (which always asks first) pop up over the game.
+      submit(
+        `My battery is at ${pct}%${mins ? ` with about ${mins} minutes left` : ""} while playing ${game} (appid ${appid}). Stretch it: lower the FPS cap, refresh rate or TDP sensibly for this game, then tell me in one line what you changed and roughly how much longer it should last.`,
       );
+      if (!Router.MainRunningApp) openChatFromToast();
     },
   });
 }
