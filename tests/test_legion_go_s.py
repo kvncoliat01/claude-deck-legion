@@ -905,6 +905,13 @@ class BlockGameInput(unittest.TestCase):
         self.assertIn("AddMinimumCompositionStateRequest(state)", src)
         self.assertIn("holdGameInput(id, false)", src)
 
+    def test_notification_holds_card_without_hook(self):
+        """test5: the card went away after a few seconds (only a notification kept Steam's layer up)."""
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn("const hold = overGame && !compositionHook();", src)
+        self.assertIn("duration: 180000", src)
+        self.assertIn("endAskToast(id)", src)
+
     def test_unload_is_bounded(self):
         src = open(os.path.join(ROOT, "main.py")).read()
         i = src.index("async def _unload")

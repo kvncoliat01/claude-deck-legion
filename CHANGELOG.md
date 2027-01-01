@@ -9,6 +9,7 @@ support. Downloads are in the [updates folder](updates/).
 - If an approval comes while the Claude panel is open, its pop-up now shows as soon as the panel closes, so a change never sits waiting with no pop-up. The Decky log now says when an approval arrives, when its pop-up shows and why one didn't.
 - Fixed the real reason the pop-up didn't show over games: the game's own library page, which stays open behind a running game, counted as looking at Claude, so every approval (and its notification) waited in the panel. Over a game the pop-up now always shows, even with the panel open; answering either one closes both.
 - While an approval pop-up is up over a game, the game gets no controller input, so Y1 + A only answers the pop-up. Claude takes Steam's virtual gamepad for itself until the approval is answered, closed or 3 minutes pass, and always lets go when it stops. The pop-up also asks Steam for input focus another way when Steam's usual over-game hook isn't found.
+- The pop-up over a game stays up until you answer it. On the Legion it only showed while its notification was on screen, so it went away after a few seconds; now that notification stays until the approval is answered, denied or 3 minutes pass.
 - Claude stops faster when Decky restarts, so Decky no longer force-closes it after 5 seconds.
 
 ## v1.0.20
