@@ -8,7 +8,8 @@
 says it out loud, and can fix things on your Lenovo Legion Go S running SteamOS.
 
 > [!IMPORTANT]
-> **For the Legion Go S with SteamOS only.** It doesn't work on the Windows version of the Legion Go S:
+> **Disclaimer: tested only on the Lenovo Legion Go S running SteamOS, not the Windows version.**
+> It doesn't work on the Windows version of the Legion Go S:
 > it's a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin, and Decky and Game
 > Mode exist only on SteamOS. A Go S that came with Windows needs SteamOS installed first.
 
@@ -163,7 +164,7 @@ Claude snapshots the saves and can put them back. Games with anti-cheat are off 
 
 | | |
 |---|---|
-| A Lenovo Legion Go S running **SteamOS** (not Windows) | in Game Mode |
+| A Lenovo Legion Go S running **SteamOS** (tested only on SteamOS, not the Windows version) | in Game Mode |
 | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 3.2.8+ | the plugin loader |
 | A Claude account | Pro or Max subscription (or an API key) |
 
