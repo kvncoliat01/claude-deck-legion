@@ -327,6 +327,9 @@ function AskOverGame() {
     const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-deny]")?.focus(), 60);
     return () => clearTimeout(t);
   }, [ask?.id]);
+  useEffect(() => {
+    if (ask && askPopup) logUi(`approval ${ask.id.slice(-6)}: over-game card drawn (${compositionHook() ? "over-game hook found" : "no over-game hook, may sit behind the game"})`);
+  }, [ask?.id]);
   if (!ask || !askPopup) return null;
   const title = ask.title || ask.description || `Use ${ask.tool}`;
   const decide = (d: "allow" | "deny") => {
@@ -367,7 +370,10 @@ function AskOverGame() {
 
 /** Shows one approval pop-up, over the game or as a Steam dialog; false (with the reason logged) if not now. */
 function popAsk(ask: Ask, why: string): boolean {
-  const skip = !askPopup ? "pop-up turned off in Settings" : ask.kind !== "tool" ? `${ask.kind} stays in the panel` : viewers ? "Claude panel is open, pop-up waits until it closes" : "";
+  // Over a game the pop-up always shows, even with the Claude panel open: answering either one closes
+  // both. Without a game, an open panel already shows the card, so the dialog waits until it closes.
+  const inGame = !!Router.MainRunningApp;
+  const skip = !askPopup ? "pop-up turned off in Settings (Permission pop-up)" : ask.kind !== "tool" ? `${ask.kind} stays in the panel` : !inGame && viewers ? `Claude panel is open (${viewers} view${viewers > 1 ? "s" : ""}), pop-up waits until it closes` : "";
   if (skip) {
     logUi(`approval ${ask.id.slice(-6)} (${why}): no pop-up, ${skip}`);
     return false;
@@ -384,7 +390,7 @@ function popAsk(ask: Ask, why: string): boolean {
 
 /** Approvals still waiting that haven't popped up yet (they came while the panel was open). */
 function showWaitingAsks(why: string) {
-  if (viewers) return;
+  if (viewers && !Router.MainRunningApp) return;
   let shown = 0;
   for (const a of asks) {
     if (a.kind !== "tool" || overGameAsks.includes(a.id) || askModals.has(a.id)) continue;
@@ -395,7 +401,7 @@ function showWaitingAsks(why: string) {
 
 function onAsk(ask: Ask) {
   asks = [...asks.filter((a) => a.id !== ask.id), ask];
-  logUi(`approval ${ask.id.slice(-6)} arrived: ${ask.kind} ${ask.tool}, panel ${viewers ? "open" : "closed"}, ${Router.MainRunningApp ? "game running" : "no game"}`);
+  logUi(`approval ${ask.id.slice(-6)} arrived: ${ask.kind} ${ask.tool}, Claude views open ${viewers}, ${Router.MainRunningApp ? "game running" : "no game"}, pop-up setting ${askPopup ? "on" : "off"}`);
   // Tool approvals (like FPS or TDP changes) pop up where you are; questions and plans stay in the panel.
   // Over a game they draw like the answer caption; elsewhere they open as a Steam dialog. If the panel
   // is open, the pop-up waits until it closes (showWaitingAsks).
@@ -1742,7 +1748,9 @@ function askAboutGame(appid: number, name: string, prompt: string) {
 }
 
 function AskOnGamePage({ overview }: { overview: any }) {
-  useStore();
+  // Not a view of Claude: the game's library page stays mounted behind a running game, and counting
+  // it kept every approval pop-up and toast from showing while playing (v1.0.21).
+  useStore(false);
   const name = overview?.display_name ?? "this game";
   const appid = overview?.appid;
   const open = (e: any) =>

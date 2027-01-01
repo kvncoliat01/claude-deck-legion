@@ -833,6 +833,14 @@ class ApprovalWaitsForPanel(unittest.TestCase):
         self.assertIn("pop-up waits until it closes", src)
         self.assertIn('callable<[msg: string], boolean>("ui_log")', src)
 
+    def test_game_page_does_not_count_as_a_view(self):
+        """test3: the game's library page stays mounted behind the game and blocked every pop-up."""
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        i = src.index("function AskOnGamePage")
+        self.assertIn("useStore(false)", src[i:i + 400])
+        self.assertIn("!inGame && viewers", src)
+        self.assertIn("over-game card drawn", src)
+
     def test_backend_logs(self):
         src = open(os.path.join(ROOT, "main.py")).read()
         self.assertIn("async def ui_log", src)
