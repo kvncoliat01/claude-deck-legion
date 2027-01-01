@@ -72,6 +72,15 @@ const perfStore = () => {
 const setSetting = (key, value) => {
   // Steam's settings store writes a client setting the way Steam itself does, when it has the method.
   const ss = window.settingsStore;
+  // The Legion's Steam (test12, from Steam's own UI code per the PC session): GetClientSetting(key)
+  // returns [value, setter]; the setter serializes the settings message and sends it with
+  // SteamClient.Settings.SetSetting. Called as a method, since it uses `this`.
+  try {
+    const pair = ss && typeof ss.GetClientSetting === "function" ? ss.GetClientSetting(key) : null;
+    if (Array.isArray(pair) && typeof pair[1] === "function") return pair[1].call(ss, value);
+  } catch (e) {
+    if (!(ss && (typeof ss.SetClientSetting === "function" || typeof ss.SetSetting === "function"))) throw e;
+  }
   for (const name of ["SetClientSetting", "SetSetting"]) {
     if (ss && typeof ss[name] === "function") { try { return ss[name](key, value); } catch (e) { if (name === "SetSetting") throw e; } }
   }
@@ -464,7 +473,7 @@ const settingsTdp = async (on, watts) => {
   const want = (st) => !!st.steamos_tdp_limit_enabled === on && (watts == null || Number(st.steamos_tdp_limit) === watts);
   if (want(steamSettings())) { done.push("tdp (already set)"); return; }
   const ss = window.settingsStore;
-  const writer = ss && typeof ss.SetClientSetting === "function" ? "settingsStore.SetClientSetting" : ss && typeof ss.SetSetting === "function" ? "settingsStore.SetSetting" : "Steam's settings writer";
+  const writer = ss && typeof ss.GetClientSetting === "function" ? "settingsStore.GetClientSetting setter" : ss && typeof ss.SetClientSetting === "function" ? "settingsStore.SetClientSetting" : ss && typeof ss.SetSetting === "function" ? "settingsStore.SetSetting" : "Steam's settings writer";
   if (watts != null) await setSetting("steamos_tdp_limit", watts);
   await setSetting("steamos_tdp_limit_enabled", on);
   for (let t = 0; t <= (ARGS._wait_ms || 3000); t += 100) {

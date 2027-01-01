@@ -261,8 +261,10 @@ globalThis.settingsStore = { settings: mode === "settingstdp" ? { steamos_tdp_li
 if (mode === "legiontdp") {
   // The Legion's Steam (PC session, Jan 1): settings is empty, the values live in m_ClientSettings,
   // and the store writes them itself.
+  // test12: no SetClientSetting or SetSetting there; GetClientSetting(key) returns [value, setter],
+  // and the setter needs `this` (it's bound to the store by the call).
   globalThis.settingsStore = { settings: {}, m_ClientSettings: { steamos_tdp_limit_enabled: true, steamos_tdp_limit: 11 },
-    SetClientSetting(k, v) { calls.push(["client", k, v]); setTimeout(() => { this.m_ClientSettings = { ...this.m_ClientSettings, [k]: v }; }, 30); } };
+    GetClientSetting(k) { const self = this; return [this.m_ClientSettings[k], function (v) { if (this !== undefined && this !== self) throw new Error("wrong this"); calls.push(["client", k, v]); setTimeout(() => { self.m_ClientSettings = { ...self.m_ClientSettings, [k]: v }; }, 30); }]; } };
 }
 if (mode === "settingstdp") {
   // Steam's settings writer, found by its source like steam_mcp's setSetting does.
