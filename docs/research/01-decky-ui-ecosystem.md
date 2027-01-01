@@ -1,3 +1,5 @@
+> Research notes from the original [Claude Deck](https://github.com/RyanWReid/claude-deck) project by Ryan Reid, written for the Steam Deck. Kept as they were.
+
 # 01 — Decky UI ecosystem, competitors, input/overlay/TTS, and store policy
 
 Researched 2026-10-07 for claude-deck v0.3.0 (`src/index.tsx`, `src/signin.tsx`, `main.py`, `steam_mcp.py`, `deck_tools.py`).

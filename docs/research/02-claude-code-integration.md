@@ -1,3 +1,5 @@
+> Research notes from the original [Claude Deck](https://github.com/RyanWReid/claude-deck) project by Ryan Reid, written for the Steam Deck. Kept as they were.
+
 # 02: Driving Claude Code from the claude-deck plugin
 
 Research date: 2026-10-07. Verified against Claude Code CLI **2.1.286** installed on the Mac (`claude --help` plus live probes signed in to a Claude Max subscription), and against the Python Agent SDK **0.2.164** source, which bundles CLI 2.1.292. "VERIFIED" means I ran it and saw the result. "DOCS" means it comes from official docs (URL given). "UNDOCUMENTED" means I found it in the CLI or SDK wire protocol and it worked, but no public doc describes it.

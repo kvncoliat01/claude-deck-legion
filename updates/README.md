@@ -1,5 +1,8 @@
 # Downloads
 
+Claude Deck for Legion Go S (based on [Claude Deck](https://github.com/RyanWReid/claude-deck) by
+Ryan Reid, MIT). What changed in each version is in the [changelog](../CHANGELOG.md).
+
 - [`claude-deck.zip`](https://raw.githubusercontent.com/kvncoliat01/claude-deck-legion/master/updates/claude-deck.zip): the newest version, for a first install.
 - `claude-deck-X.Y.Z.zip`: each version.
 - `latest.json`: what the plugin's **Check for updates** reads (`version`, bare `zip` file name, `sha256`, `notes`).

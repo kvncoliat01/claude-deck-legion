@@ -1,171 +1,114 @@
 <p align="center">
-  <img src="docs/media/banner.png" alt="Claude for Steam Deck: hold two buttons in any game and ask. It sees your screen, answers out loud, and can fix your Deck." width="100%">
+  <img src="docs/media/banner.png" alt="Claude for Legion Go S: hold both back paddles in any game and ask. It sees your screen, answers out loud, and can fix your Legion." width="100%">
 </p>
 
-<p align="center">
+# Claude Deck for Legion Go S
+
+**Hold both back paddles in any game and ask Claude.** It sees your screen, answers over the game,
+says it out loud, and can fix things on your Lenovo Legion Go S running SteamOS.
+
+<p>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-D97757?style=flat-square"></a>
-  <img alt="Decky Loader 3.2.8+" src="https://img.shields.io/badge/Decky%20Loader-3.2.8%2B-1A9FFF?style=flat-square">
+  <img alt="Legion Go S" src="https://img.shields.io/badge/Lenovo-Legion%20Go%20S-E2231A?style=flat-square">
   <img alt="SteamOS 3.7+" src="https://img.shields.io/badge/SteamOS-3.7%2B-1A9FFF?style=flat-square">
+  <img alt="Decky Loader 3.2.8+" src="https://img.shields.io/badge/Decky%20Loader-3.2.8%2B-1A9FFF?style=flat-square">
   <img alt="Requires Claude Code" src="https://img.shields.io/badge/needs-Claude%20Code-D97757?style=flat-square">
-  <img alt="Voice runs on the Deck" src="https://img.shields.io/badge/voice-on%20device-788C5D?style=flat-square">
 </p>
 
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#hold-to-ask-anywhere">Hold to ask</a> ·
-  <a href="#what-you-can-ask">What you can ask</a> ·
-  <a href="#youre-in-charge">Safety</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#faq">FAQ</a>
-</p>
-
----
+<a href="#install">Install</a> · <a href="#hold-to-ask-anywhere">Hold to ask</a> ·
+<a href="#what-you-can-ask">What you can ask</a> · <a href="#youre-in-charge">Safety</a> ·
+<a href="#how-it-works">How it works</a> · <a href="#faq">FAQ</a> · <a href="CHANGELOG.md">Changelog</a>
 
 > [!NOTE]
-> **This is a fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by
-> [Ryan Reid](https://github.com/RyanWReid), released under the MIT License.** All credit for the
-> plugin goes to the original project; the upstream commit history is kept here. This fork adds
-> support for the **Lenovo Legion Go S** on SteamOS and an in-panel update check. Please report
-> problems with these changes here, not to the original project.
-
-## What this fork changes
-
-- **Legion Go S controller.** Hold to ask, dictation and *Record new combo* read the Go S buttons.
-  The plugin reads SteamOS's virtual controller for the Go S (InputPlumber, USB `28DE:12FF`), and
-  falls back to the Go S controller itself (USB `1A86:E310`/`E311`, HID interface 6). The button
-  layouts come from [InputPlumber](https://github.com/ShadowBlip/InputPlumber)
-  (`src/drivers/legion_go_s`, `src/drivers/steam_deck`) and [hhd](https://github.com/hhd-dev/hhd)
-  (`hhd/device/legion_go/slim`). The idea of reading InputPlumber's virtual controller comes from
-  upstream pull request #1.
-- **Go S defaults.** Hold to ask is **Y1 + Y2** (both back paddles); dictation is **Y1 + View**. The
-  Go S has no L5/R5, so saved L5/R5 shortcuts go back to these defaults. The shortcut menu uses Go S
-  names (Y1, Y2, LB, RB, Legion).
-- **Show controller input** (Settings): a live readout of the buttons the plugin sees and the raw
-  report, for checking the button map.
-- **Microphone** (Settings): with Bluetooth headphones connected, the plugin records from the
-  headset's mic only while you hold the button, then switches the headphones straight back to
-  normal (A2DP) sound. Without a headset, or if the switch fails, it uses the built-in mic.
-  *Mic in use* shows which one it will pick.
-- **Check for updates** in the plugin's panel (Settings), reading this fork's public
-  [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates) (and GitHub
-  releases, if any). An update installs only after you confirm Decky's *Update Claude?* prompt.
-- **Chats named after the game.** A game's chat is called by the game's name (for example
-  *Path of Exile 2*, then *Path of Exile 2 (2)*), like one channel per game. Chats outside a game
-  keep their first question as the title.
-- **Sign in from your phone.** The sign-in card shows a second QR code. It opens a one-time page on
-  your home Wi-Fi where you paste the sign-in code on your phone instead of typing it on the
-  handheld. The page only runs while sign-in waits for the code, accepts one code, and closes
-  right after (or after 10 minutes). It's plain http on your local network, so use it at home.
-- **Sign out** (Settings): asks first, stops Claude, signs Claude Code out (`claude auth logout`)
-  and removes the plugin's saved long-lived token if you set one. The sign-in card comes back.
-- **Answer pop-up in games** (Settings): on the Legion Go S the in-game caption could stay hidden
-  behind the game until the Quick Access Menu opened. The answer now also goes out as a Steam
-  notification, which Steam draws over any game (*Caption and notification*, the Go S default).
-  *Caption only* and *Notification only* are there too; a Steam Deck keeps *Caption only*. Other
-  toasts (approvals, replies) also show again while you play.
-- **Go S checks across the plugin.** Refresh rate and TDP changes are checked against the
-  handheld's own limits (the Go S screen goes up to 120 Hz), and TDP uses SteamOS's per-game
-  profile where Steam has it. The battery is found by type, not only as `BAT*`, and the low-battery
-  offer still shows when its status can't be read. Claude's instructions and messages say
-  "handheld" instead of "Deck" off a Steam Deck.
-- Claude is told which handheld it's on, so its hardware advice fits the Go S.
-
-On a Steam Deck the plugin works as before. What changed in each version is in the
-[changelog](CHANGELOG.md).
+> **Based on [Claude Deck](https://github.com/RyanWReid/claude-deck) by
+> [Ryan Reid](https://github.com/RyanWReid), released under the [MIT License](LICENSE).** The
+> plugin is his work; this fork adapts it for the Legion Go S and keeps the original commit history.
+> Please report problems with this version here, not to the original project. Screenshots and videos
+> of the plugin are in the [original project](https://github.com/RyanWReid/claude-deck) (taken on a
+> Steam Deck).
 
 ---
 
 You're forty minutes into a boss fight, or lost in a modpack, or your game just crashed on launch.
 Normally that means pausing, pulling out your phone, searching, and squinting at a wiki.
 
-**With this plugin you hold L4 + R4 and ask.** Claude sees what's on your screen, answers in a caption
-over the game, and says it out loud. And because it's [Claude Code](https://code.claude.com) running on
-your Deck, it doesn't just tell you what to do: it can change the FPS cap, switch the Proton version,
-install the mod, read the crash log, and back up your saves first.
+**With this plugin you hold Y1 + Y2 and ask.** Claude sees what's on your screen, answers over the
+game, and says it out loud. And because it's [Claude Code](https://code.claude.com) running on your
+Legion Go S, it doesn't just tell you what to do: it can change the FPS cap, refresh rate and TDP,
+switch the Proton version, install the mod, read the crash log, and back up your saves first.
 
 All without ever touching Desktop Mode.
 
-<p align="center">
-  <img src="docs/media/hold-to-talk.gif" width="860" alt="Stop-motion: the caption shows Listening, then Thinking with the question, then Claude's answer, over a loading game">
-</p>
-
----
-
 ## Hold to ask, anywhere
 
-<img src="docs/media/framed/in-game.png" width="100%" alt="A Claude caption at the top of a modded Minecraft game">
-
-Hold **L4 + R4** in any game. Claude grabs the screen the moment you press, listens while you hold, and
-answers when you let go:
+Hold **Y1 + Y2** (both back paddles) in any game. Claude grabs the screen the moment you press,
+listens while you hold, and answers when you let go:
 
 > **"Where do I go from here?"** · **"What does this sign say?"** · **"How do I beat this guy?"** ·
 > **"Why is my FPS tanking?"**
 
-The caption fades on its own once it's been read (or spoken). Press the shortcut again to dismiss it and
-stop the voice. Your game keeps control the whole time: the plugin *reads* the controller alongside
-Steam; nothing is remapped or intercepted.
+The answer pops up over the game as a Steam notification and, where Steam allows it, a caption at
+the top of the screen (Settings › *Answer pop-up in games*: caption and notification, caption only,
+or notification only). Press the shortcut again to dismiss it and stop the voice. Your game keeps
+control the whole time: the plugin *reads* the controller alongside Steam; nothing is remapped.
 
 **Make the buttons yours.** Settings › *Hold to ask* and *Hold to dictate*:
 
 | Preset | Notes |
 |---|---|
-| **L4 + R4** (default) | Upper back buttons, unused by almost every game |
-| **L5 + R5** (default for dictation) | Lower back buttons |
-| L4 + L5 · R4 + R5 | One side of the Deck, one hand |
-| L4 · R4 · L5 · R5 | A single back button |
-| View + Menu · both stick clicks · both trackpad clicks | Work too, but the game also sees those presses |
+| **Y1 + Y2** (default to ask) | Both back paddles, unused by almost every game |
+| **Y1 + View** (default to dictate) | Left paddle plus the View button above it |
+| Y2 + Menu | Right paddle plus the Menu button |
+| Y1 · Y2 | A single back paddle |
+| View + Menu · both stick clicks | Work too, but the game also sees those presses |
 | **Record new combo…** | Hold any buttons for a second and they become the shortcut |
 
-**Dictation:** hold **L5 + R5** and whatever you say is typed into the text box you're in: Steam
+**Dictation:** hold **Y1 + View** and whatever you say is typed into the text box you're in: Steam
 search, chat, a game's name field.
+
+**Show controller input** (Settings) shows live which buttons the plugin sees, to check the map.
 
 ## Look & ask
 
-<img src="docs/media/framed/panel.png" width="100%" alt="The Claude panel in the Quick Access menu over Minecraft">
-
 The same thing from the Quick Access menu: press **Look & ask**, the menu slides away, the game is
-captured, and the mic opens. The panel also shows what's playing, Claude's last reply, your plan usage,
-and every setting.
-
-<img src="docs/media/framed/look-and-ask.png" width="100%" alt="Full-screen chat: Claude reads a Minecraft screenshot and gives four steps to find a village">
+captured, and the mic opens. The panel also shows what's playing, Claude's last reply, your plan
+usage, and every setting.
 
 ## It talks back
 
-<p align="center"><img src="docs/media/voice.gif" width="860" alt="Listening waveform, transcription, then Claude's answer appears"></p>
-
 Ask by voice and Claude answers out loud, starting with the first sentence while the rest is still
-being written. Spoken replies are kept short and skip code. Both directions run **on the Deck**:
+being written. Spoken replies are kept short and skip code. Both directions run **on the handheld**:
 
-- **Listening:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp), tuned for the Deck's CPU
-  (about a second for a short question, measured with a game running).
+- **Listening:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the Legion's CPU.
 - **Speaking:** [Piper](https://github.com/rhasspy/piper), a natural neural voice.
+- **Microphone:** the Legion's built-in mic, or your Bluetooth headset's mic while you hold the
+  button. The headphones switch to headset mode only for that moment, then straight back to normal
+  sound. Settings › *Microphone* shows which mic it will use.
 - Sound captions that game audio produces, like *(footsteps)* or *[music]*, are filtered out, so the
   game can't ask questions on your behalf.
 
-**[▶ Watch the voice demo with sound](docs/media/video/voice-demo.mp4)** · Set *Spoken replies* to
-*When I talk*, *Always* or *Off*.
+Set *Spoken replies* to *When I talk*, *Always* or *Off*.
 
 ## What you can ask
 
-Claude has real tools on your Deck, not just a chat window:
+Claude has real tools on your Legion Go S, not just a chat window:
 
 | You say | Claude can |
 |---|---|
-| "Make this game run cooler and last longer" | Read the current profile, then set the FPS cap, refresh rate and TDP for that game |
+| "Make this game run cooler and last longer" | Read the current profile, then set the FPS cap, refresh rate and TDP for that game, within the Legion's own limits |
 | "This keeps crashing on launch" | Read the Proton logs, look up known fixes, try another Proton version (after backing up saves) |
 | "Install performance mods for this pack" | Find them, install them, adjust memory and Java, and tell you what changed |
 | "How much space are my games using?" | Measure every library folder and suggest what's safe to clear |
-| "Back up my saves every night" | Schedule a job that keeps the Deck awake only while it runs |
+| "Back up my saves every night" | Schedule a job that keeps the handheld awake only while it runs |
 | "Sign me in to Heroic" | Show a QR code and code right in the chat; passwords go to a private file Claude never reads |
 | "What should I play tonight?" | Look through your library and playtime, and pick something |
 
-Every message quietly includes the running game, battery and performance settings, so "this game"
-just works. Claude also keeps a short **notes file per game** (where you're stuck, which mods and
-settings worked) and reads it the next time you ask about that game.
+Claude knows it's on a Legion Go S: the 8-inch 1920x1200 screen (up to 120 Hz), its TDP range and its
+buttons. Steam Deck compatibility ratings are only a rough guide for the Go S, and Claude treats them
+that way. Every message quietly includes the running game, battery and performance settings, so
+"this game" just works, and Claude keeps a short **notes file per game**.
 
 ## You're in charge
-
-<img src="docs/media/framed/approval.png" width="100%" alt="An approval card: Install Flatseal as a user Flatpak, with Allow, Always this chat, Deny and Details">
 
 Anything that changes your system asks first, with an **Allow / Always this chat / Deny** card you
 answer with the controller. What Claude is about to do is written in plain English; the exact command
@@ -189,35 +132,23 @@ uninstalling Flatpaks, and Steam scripting that uninstalls things or changes set
 **Saves come first:** before changing a game's Proton version, installing mods or deleting its files,
 Claude snapshots the saves and can put them back. Games with anti-cheat are off limits for file changes.
 
-## A clean conversation
-
-<img src="docs/media/framed/steps.png" width="100%" alt="Claude's storage breakdown, written as a short list">
-
-No walls of shell commands. The work Claude does between replies collapses into one line
-("✓ Measured game and storage usage · 3 steps") that you can expand. Replies are short and written for
-a 7-inch screen; long ones scroll a paragraph at a time with the d-pad.
-
 ## Built into Steam
 
 - **Ask Claude on every game page:** *Make it run better*, *Fix a problem*, *Mods and tweaks*,
   *Is it worth playing?*, one press from your library.
 - **Crash help:** if a game quits within 90 seconds of launching, a notification offers to find out
   why. Nothing is sent unless you tap it.
-- **Screenshots:** take one with **Steam + R1**, then tap the notification to ask about it.
+- **Screenshots:** take one with Steam's screenshot shortcut, then tap the notification to ask about it.
 - **Low battery:** at 20% mid-game, a notification offers to stretch what's left.
 - **Background jobs:** scheduled work shows up under **Jobs** in the panel, where you can cancel it.
 - **Chats:** reopen or delete past conversations. With *A chat per game* on, each game gets its own
-  thread, so Claude picks up where you left off.
+  chat, named after the game.
 - **Continue on phone:** a QR code opens the same live session in the Claude app.
 - **Plan usage:** your 5-hour and weekly limits, with reset times.
 - **Model picker:** Default, Fable, Opus, Sonnet or Haiku, switched mid-conversation.
-
-## Themes
-
-<img src="docs/media/themes.png" width="100%" alt="The chat in Claude, Midnight, Tokyo, Minecraft and SteamOS themes, and the panel in the Minecraft theme">
-
-**Claude** · **Midnight** · **Tokyo** · **Minecraft** (pixel font, square corners) · **SteamOS**.
-Settings › Theme. It applies instantly everywhere: panel, chat, cards and the in-game caption.
+- **Sign in and out:** sign in with a QR code, and paste the code from your phone through a second
+  QR code instead of typing it. **Sign out** is in Settings.
+- **Themes:** Claude, Midnight, Tokyo, Minecraft and SteamOS, in Settings › Theme.
 
 ---
 
@@ -227,7 +158,7 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
 
 | | |
 |---|---|
-| A Steam Deck (LCD or OLED) or a Lenovo Legion Go S with SteamOS | in Game Mode |
+| A Lenovo Legion Go S with SteamOS | in Game Mode |
 | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 3.2.8+ | the plugin loader |
 | A Claude account | Pro or Max subscription (or an API key) |
 
@@ -236,19 +167,21 @@ Settings › Theme. It applies instantly everywhere: panel, chat, cards and the 
 1. Download **[`claude-deck.zip`](https://raw.githubusercontent.com/kvncoliat01/claude-deck-legion/master/updates/claude-deck.zip)**
    (always the newest version; every version is in the
    [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates)).
-2. Decky › ⚙ Settings › **Developer** › **Install Plugin from ZIP** (or paste the zip's URL into
+2. Decky › ⚙ Settings › **Developer** › **Install Plugin from ZIP** (or paste the zip's link into
    *Install Plugin from URL*).
 3. Open Quick Access › **Claude**. A **Finish setting up** card walks you through the rest, without
    Desktop Mode:
    - **Install Claude Code** (one tap, official installer)
-   - **Sign in** (scan a QR code with your phone, paste the code back)
+   - **Sign in** (scan a QR code with your phone; a second QR code lets you paste the code back from
+     the phone on your home Wi-Fi)
    - **Set up voice** (optional, about 250 MB: Piper, a voice, and the Whisper model)
 
-After the first install, updates come from the plugin itself: Settings › **Check for updates**, then
-confirm Decky's prompt. No zip or Developer mode needed again.
+**Updates:** Settings › **Check for updates**, then confirm Decky's prompt. No zip or Developer mode
+needed again. What changed is in the [changelog](CHANGELOG.md).
 
-> The official Decky store doesn't list AI plugins, so downloads live here on GitHub, in the
-> [updates folder](https://github.com/kvncoliat01/claude-deck-legion/tree/master/updates).
+> The official Decky store doesn't list AI plugins, so downloads live here on GitHub.
+
+It also still runs on a Steam Deck, with the Deck's L4/R4 and L5/R5 buttons, as in the original.
 
 <details>
 <summary><b>Prefer the terminal?</b></summary>
@@ -266,9 +199,9 @@ bash scripts/setup-voice.sh                       # optional: voice, no root nee
 
 ```mermaid
 flowchart LR
-  PAD(["Controller<br/>/dev/hidraw"]) -->|"L4 + R4"| BE
+  PAD(["Controller<br/>/dev/hidraw"]) -->|"Y1 + Y2"| BE
   subgraph Steam["Steam client · Game Mode"]
-    UI["Decky frontend<br/>panel · chat · cards · caption"]
+    UI["Decky frontend<br/>panel · chat · cards · pop-ups"]
   end
   UI <-->|"callables + events"| BE["Plugin backend<br/>main.py"]
   BE <-->|"stream-json<br/>messages · approvals · usage"| CC["Claude Code<br/>one long-lived process"]
@@ -282,33 +215,34 @@ flowchart LR
 <summary><b>Under the hood</b></summary>
 
 - **One Claude Code process** stays alive in bidirectional `stream-json` mode, so replies start fast,
-  **Stop** interrupts cleanly, and the model or mode can change mid-chat. Permission requests arrive as
-  `can_use_tool` control messages and become cards; a `PreToolUse` hook callback enforces the hard
-  blocks. Busy state follows the CLI's echoes of queued messages, which it can merge into one turn.
-- **Hold to ask** reads the controller's HID reports from `/dev/hidraw` (the `deck` user already has
-  access), alongside Steam rather than instead of it. Button bits match SDL's Steam Deck driver and
-  were checked on a real Deck.
-- **The caption over games** is a Decky global component that asks Steam for its *notification*
-  composition layer, the same one toasts use: drawn over the game, never taking input.
-- **Screenshots** come from gamescope, so Claude sees the game, not the caption. They're re-encoded
-  to JPEG and sent inline with your question.
+  **Stop** interrupts cleanly, and the model or mode can change mid-chat. Permission requests become
+  cards; a `PreToolUse` hook callback enforces the hard blocks.
+- **Hold to ask** reads the controller's HID reports from `/dev/hidraw`, alongside Steam rather than
+  instead of it. On the Legion Go S it reads SteamOS's virtual controller for the Go S (InputPlumber,
+  USB `28DE:12FF`, where Y1 and Y2 are the L4 and R4 bits) and falls back to the Go S controller
+  itself (USB `1A86:E310`/`E311`, HID interface 6). The layouts come from
+  [InputPlumber](https://github.com/ShadowBlip/InputPlumber) and [hhd](https://github.com/hhd-dev/hhd).
+- **Answers over games** go out as a Steam notification, and as a Decky global component that asks
+  Steam for its notification layer where that works.
+- **Screenshots** come from gamescope, so Claude sees the game, not the pop-up.
 - **Steam tools** (`steam_mcp.py`) run JavaScript in Steam's UI context: list, launch and stop games,
-  performance settings, Proton versions, launch options, save backups, and sign-in cards.
-- **Voice:** `pw-record` at 16 kHz, whisper.cpp with an audio context sized to the clip, and Piper
-  reading the reply line by line through `pw-play` as it streams.
-- **Jobs** are transient systemd user units named `claude-*`, wrapped in `systemd-inhibit` while they
-  work.
-- Nothing touches SteamOS's read-only system. Everything lives in your home folder, so OS updates
-  don't break it.
+  performance settings (checked against the handheld's limits), Proton versions, launch options, save
+  backups, and sign-in cards.
+- **Voice:** `pw-record` at 16 kHz from the built-in or headset mic, whisper.cpp, and Piper reading
+  the reply line by line through `pw-play` as it streams.
+- **Updates:** the plugin reads `updates/latest.json` in this public repo (no token) and hands the
+  checked zip to Decky, which asks you before installing.
+- Nothing touches SteamOS's read-only system. Everything lives in your home folder.
 
 | File | What it is |
 |---|---|
 | `main.py` | Decky backend: Claude session, approvals, voice, shortcuts, chats, setup, updates |
 | `steam_mcp.py` | MCP server with the Steam tools |
-| `deck_tools.py` | Screenshots, recording, Whisper, Piper, controller chords |
-| `src/index.tsx` | Panel, chat page, caption, Steam hooks |
-| `src/asks.tsx` · `src/setup.tsx` · `src/theme.ts` · `src/icons.tsx` | Cards, onboarding, themes, icon set |
-| `scripts/deploy.sh` · `scripts/deckctl.py` | Build and install over SSH; drive Game Mode for captures |
+| `deck_tools.py` | Screenshots, recording, mic choice, Whisper, Piper, controller reading |
+| `src/index.tsx` | Panel, chat page, pop-ups, Steam hooks |
+| `src/asks.tsx` · `src/setup.tsx` · `src/theme.ts` · `src/icons.tsx` | Cards, onboarding and updates, themes, icons |
+| `tests/` | Tests for the Legion Go S controller, mic choice, updates and sign-in page |
+| `updates/` | Release zips and `latest.json` |
 </details>
 
 ---
@@ -316,45 +250,46 @@ flowchart LR
 ## FAQ
 
 <details>
-<summary><b>Is this made by Anthropic or Valve?</b></summary>
+<summary><b>Is this made by Anthropic, Lenovo or Valve?</b></summary>
 
-No. It's an unofficial, community-built plugin. It drives your own installed Claude Code with your own
-account; it doesn't ship or handle any login of its own.
+No. It's an unofficial, community-built plugin, based on Ryan Reid's Claude Deck. It drives your own
+installed Claude Code with your own account.
 </details>
 
 <details>
 <summary><b>What does it cost?</b></summary>
 
 The plugin is free and MIT-licensed. Claude usage counts against your Claude plan (Pro or Max) or API
-key, the same as using Claude Code anywhere else. The panel shows how much of your plan you've used.
+key, the same as using Claude Code anywhere else.
 </details>
 
 <details>
 <summary><b>Does it work offline?</b></summary>
 
-Listening and speaking run on the Deck, but Claude itself needs an internet connection.
+Listening and speaking run on the handheld, but Claude itself needs an internet connection.
 </details>
 
 <details>
 <summary><b>Could it get me banned in online games?</b></summary>
 
 It doesn't inject anything into games: it reads the controller alongside Steam, takes screenshots the
-way gamescope does, and draws in Steam's own overlay layer. Claude is told to leave the files of
-anti-cheat games alone. As with any tool, use common sense.
+way gamescope does, and shows answers through Steam's own notifications. Claude is told to leave the
+files of anti-cheat games alone. As with any tool, use common sense.
 </details>
 
 <details>
-<summary><b>What about battery?</b></summary>
+<summary><b>My Bluetooth headphones sound worse while I ask</b></summary>
 
-Reading the controller costs a sliver of CPU. One Claude Code process stays open while you chat, and
-voice work happens only while you're holding the button or Claude is speaking.
+Bluetooth headphones can only use their mic in headset mode, which has lower sound quality. The plugin
+switches to it only while you hold the button and switches back right after. To keep music quality
+all the time, set Settings › *Microphone* to *Built-in mic only*.
 </details>
 
 <details>
 <summary><b>Other languages?</b></summary>
 
 Claude understands and answers in your language when you type. The default speech model is
-English-only; a multilingual Whisper model and Piper voice are on the roadmap.
+English-only.
 </details>
 
 <details>
@@ -367,26 +302,28 @@ The plugin lives in Game Mode's Quick Access menu. In Desktop Mode, just run `cl
 
 ## Develop
 
-SteamOS has no Node, so build anywhere and push to the Deck over SSH:
+SteamOS has no Node, so build anywhere and copy the plugin over:
 
 ```bash
 npm install
-DECK_HOST=deck@steamdeck scripts/deploy.sh          # build, copy, reload (waits if Claude is busy)
-python3 scripts/deckctl.py shot my-screen            # on the Deck: screenshot with overlays
+npm run build
+python3 -m unittest discover -s tests
 ```
 
-Every image and clip in this README was captured on a real Deck with `scripts/deckctl.py`. Research
-notes and the roadmap are in [`docs/`](docs/), and [CONTRIBUTING.md](CONTRIBUTING.md) has the house
-rules (controller first, no emoji in the UI, safety rules live in `main.py`).
+[CONTRIBUTING.md](CONTRIBUTING.md) has the original project's house rules (controller first, no emoji
+in the UI, safety rules live in `main.py`).
 
 ## Credits
 
-Built by [Ryan Reid](https://github.com/RyanWReid), with Claude
-([original project](https://github.com/RyanWReid/claude-deck)). Legion Go S fork: kvncoliat01, with Claude. Standing on
-[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader),
+**Based on [Claude Deck](https://github.com/RyanWReid/claude-deck) by
+[Ryan Reid](https://github.com/RyanWReid), built with Claude and released under the MIT License.**
+Legion Go S version: kvncoliat01, with Claude. Button layouts from
+[InputPlumber](https://github.com/ShadowBlip/InputPlumber) and [hhd](https://github.com/hhd-dev/hhd);
+the idea of reading InputPlumber's virtual controller from pull request #1 of the original project.
+Standing on [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader),
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Piper](https://github.com/rhasspy/piper),
-[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), and the Decky plugin community,
-especially the plugins that worked out how to read the controller and draw over games.
+[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), and the Decky plugin community.
 
-<sub>Claude is a trademark of Anthropic, PBC. Steam and Steam Deck are trademarks of Valve Corporation.
-Lenovo and Legion are trademarks of Lenovo. This project is not affiliated with or endorsed by any of them. Released under the [MIT License](LICENSE).</sub>
+<sub>Claude is a trademark of Anthropic, PBC. Lenovo and Legion are trademarks of Lenovo. Steam and
+Steam Deck are trademarks of Valve Corporation. This project is not affiliated with or endorsed by any
+of them. Released under the [MIT License](LICENSE) (copyright Ryan Reid).</sub>
