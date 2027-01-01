@@ -1,6 +1,6 @@
 {
-  "version": "1.0.4",
-  "zip": "claude-deck-1.0.4.zip",
-  "sha256": "b426989d1501b7b6f2bc653524087e170048eb4c68c6eff10dc4f37db5237558",
-  "notes": "The Update button no longer stays after updating: it is hidden for a version that is already installed, and pressing it re-checks instead of saying to check first."
+  "version": "1.0.5",
+  "zip": "claude-deck-1.0.5.zip",
+  "sha256": "04516605fcfc08e3387e4963d8e5474b30eb8b088beda4a8832fdf89f10cc95d",
+  "notes": "The Update button goes away once a version is installed. Signing out clears the usage meters, and a signed-out panel shows only the sign-in card, Theme, Show controller input and Check for updates."
 }
