@@ -835,8 +835,7 @@ def set_fps_limit(t, args):
     before = deck_tools.gamescope_fps_limit()
     note = ("Sent to gamescope the way Steam's slider sends it, so the game should follow this cap now. Steam can "
             "put its own slider value back when it re-applies its settings (for example when the Quick Access menu "
-            "opens), and the slider may still show its old number. If the game goes back to the old cap, run "
-            "perf_check while the slider shows that number.")
+            "opens). Once the slider is taught (Settings > Teach the FPS slider), the slider is updated too.")
     # Route 1 for gamescope: the same override Steam sends (gamescopectl debug_set_fps_limit).
     via_ctl = False
     try:
@@ -859,7 +858,20 @@ def set_fps_limit(t, args):
         return (f"The FPS cap didn't take: the game's frame limiter (gamescope) still shows "
                 f"{after or 'no'} FPS cap, and Steam's settings {('said: ' + store_error) if store_error else 'were updated'}. "
                 "Set it in the Quick Access menu's Performance tab."), True
+    # The Quick Access slider: send the learned slider update with the new number, so the slider
+    # shows (and keeps) what Claude set instead of sending its old number back.
+    slider = "not learned yet: Settings > Teach the FPS slider"
+    b64 = deck_tools.fps_slider_message(v) if v > 0 else None
+    if b64:
+        try:
+            asyncio.run(cdp_eval("SteamClient.System.Perf.UpdateSettings(ARGS.b64); return true;", {"b64": b64}))
+            slider = "updated"
+        except Exception as e:
+            slider = f"couldn't update: {e}"
+    elif v == 0:
+        slider = "left as is (cap turned off)"
     out = {"fps_limit": v, "verified": after == v, "gamescope_fps_limit": after, "gamescope_before": before,
+           "quick_access_slider": slider,
            "routes": [r for r, ok in (("gamescope override (as Steam sends it)", via_ctl), ("gamescope property", after == v)) if ok],
            "already_set": before == v, "note": note,
            "steam_settings": store if store is not None else {"error": store_error}}

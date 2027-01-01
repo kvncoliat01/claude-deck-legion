@@ -113,6 +113,12 @@ Claude has real tools on your Legion Go S, not just a chat window:
 game's performance settings, looks up recommended Legion Go S settings for it online, and gives you a
 short list: what it can change for you (each with an approval card) and what to set in the game's menu.
 
+**Permission pop-up.** When Claude needs your OK, Deny and Allow pop up over the game, so you don't
+have to open the Quick Access menu. Nothing happens unless you press Allow.
+
+**Teach the FPS slider.** Tap it in Settings and move the Quick Access frame-limit slider to the number
+shown. After that, an FPS cap Claude sets also shows on the slider.
+
 **Performance check.** If a performance setting doesn't stick, tap Performance check in Settings.
 Claude shows what Steam reports for the running game's profile and saves it to
 `~/.local/share/claude-deck/perf-check.json`, so the problem can be looked into.

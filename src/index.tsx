@@ -120,6 +120,35 @@ const micStop = callable<[], { text?: string; error?: string }>("mic_stop");
 const stop = callable<[], boolean>("stop");
 const smootherCall = callable<[context: Record<string, string>], boolean>("smoother");
 const perfCheckCall = callable<[context: Record<string, string>], boolean>("perf_check");
+const learnSliderCall = callable<[messages: string[], target: number], { ok?: boolean; candidates?: number; error?: string }>("learn_fps_slider");
+
+/** Settings > Teach the FPS slider: for 30 seconds, record the settings updates Steam sends while the
+ *  user sets the Quick Access frame-limit slider to a set number, then let the backend find the field. */
+let teaching = false;
+async function teachFpsSlider() {
+  const perf: any = (SteamClient as any)?.System?.Perf;
+  if (teaching || !perf || typeof perf.UpdateSettings !== "function") {
+    toaster.toast({ title: "Can't teach the slider", body: "Steam's performance settings aren't available here. Start a game in Game Mode first." });
+    return;
+  }
+  const vrr = !!(window as any).SystemPerfStore?.msgSettingsPerApp?.is_vrr_enabled;
+  const target = vrr ? 43 : 30;
+  const seen: string[] = [];
+  const orig = perf.UpdateSettings;
+  teaching = true;
+  perf.UpdateSettings = function (b64: string, ...rest: any[]) {
+    try { if (typeof b64 === "string") seen.push(b64); } catch { /* keep Steam's call going */ }
+    return orig.call(this, b64, ...rest);
+  };
+  toaster.toast({ title: "Teach the FPS slider", body: `Open Quick Access > Performance and set the frame limit to ${target} within 30 seconds.`, duration: 8000 } as any);
+  await new Promise((r) => setTimeout(r, 30000));
+  perf.UpdateSettings = orig;
+  teaching = false;
+  const r = await learnSliderCall(seen, target);
+  toaster.toast(r.ok
+    ? { title: "FPS slider learned", body: "When Claude sets an FPS cap, the slider shows it now. You can set it back." }
+    : { title: "Didn't learn the slider", body: r.error ?? "Try again." });
+}
 const newChat = callable<[], boolean>("new_chat");
 
 const CHAT_ROUTE = "/claude-chat";
@@ -225,8 +254,74 @@ function onEntry(entry: Entry) {
   notify();
 }
 
+// --- permission pop-up: Allow/Deny right where you are, over the game too ------------------------
+let askPopup = localStorage.getItem("claude-ask-popup") !== "off";
+const askModals = new Map<string, { Close: () => void }>();
+
+function closeAskModal(id: string) {
+  askModals.get(id)?.Close();
+  askModals.delete(id);
+}
+
+/** Asks Steam to draw its UI over the game and take the controller, for as long as the pop-up is up. */
+function OverGameWithInput() {
+  const hook = compositionHook();
+  hook?.(2 /* Overlay: Steam UI over the game, with input */, "ClaudeAsk");
+  return null;
+}
+
+/** Nothing is allowed unless Allow is pressed: focus starts on Deny, B denies, and closing the
+ *  pop-up any other way leaves the card waiting in the Claude panel. */
+function AskPopup({ ask }: { ask: Ask }) {
+  const title = ask.title || ask.description || `Use ${ask.tool}`;
+  const decide = (d: "allow" | "deny") => {
+    closeAskModal(ask.id);
+    answer(ask.id, d);
+  };
+  return (
+    <ModalRoot bDisableBackgroundDismiss bHideCloseIcon onCancel={() => decide("deny")} onEscKeypress={() => decide("deny")}>
+      {Router.MainRunningApp && <OverGameWithInput />}
+      <Root>
+        <Stack gap={12}>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", color: v("accent") }}>
+            <Icon name="shield" size={20} />
+            <span style={{ fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" }}>Claude needs your OK</span>
+          </div>
+          <div style={{ fontSize: "18px", fontWeight: 600, color: v("text") }}>{title}</div>
+          {ask.reason && <div style={{ fontSize: "14px", color: v("body") }}>{ask.reason}</div>}
+          {ask.summary && (
+            <div style={{ fontFamily: v("mono"), fontSize: "12px", color: v("body"), background: v("sunken"), borderRadius: v("r-sm"), padding: "8px 10px", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: "120px", overflow: "hidden" }}>
+              {ask.summary}
+            </div>
+          )}
+          <Focusable style={{ display: "flex", gap: "10px" }}>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, flex: 1 }} onClick={() => decide("deny")} {...({ autoFocus: true } as any)}>
+              Deny
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...primaryBtn, flex: 1 }} onClick={() => decide("allow")}>
+              Allow
+            </DialogButton>
+          </Focusable>
+        </Stack>
+      </Root>
+    </ModalRoot>
+  );
+}
+
+function openAskModal(ask: Ask) {
+  if (askModals.has(ask.id)) return;
+  try {
+    const m = showModal(<AskPopup ask={ask} />, undefined, { bNeverPopOut: true, fnOnClose: () => askModals.delete(ask.id) } as any);
+    askModals.set(ask.id, m);
+  } catch (e) {
+    console.warn("Claude: permission pop-up failed", e);
+  }
+}
+
 function onAsk(ask: Ask) {
   asks = [...asks.filter((a) => a.id !== ask.id), ask];
+  // Tool approvals (like FPS or TDP changes) pop up where you are; questions and plans stay in the panel.
+  if (askPopup && ask.kind === "tool" && !viewers) openAskModal(ask);
   if (!viewers || ptt !== "idle") {
     toaster.toast({
       title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",
@@ -243,7 +338,7 @@ const handlers: [string, (x: any) => void][] = [
   ["claude_delta", (t: string) => ((streaming += t), (notice = ""), notify())],
   ["claude_status", (r: boolean) => ((running = r), r || ((streaming = ""), (notice = "")), notify())],
   ["claude_ask", onAsk],
-  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), notify())],
+  ["claude_ask_done", (id: string) => ((asks = asks.filter((a) => a.id !== id)), closeAskModal(id), notify())],
   ["claude_usage", (u: Usage) => ((usage = u), notify())],
   ["claude_notice", (t: string) => ((notice = t), notify())],
   ["claude_mode", (m: Mode) => ((mode = m), notify())],
@@ -259,6 +354,7 @@ const handlers: [string, (x: any) => void][] = [
 
 function answer(id: string, decision: "allow" | "always" | "deny", answers?: Record<string, string>) {
   asks = asks.filter((a) => a.id !== id);
+  closeAskModal(id);
   notify();
   answerCall(id, decision, answers ?? null);
 }
@@ -1993,6 +2089,20 @@ function Panel() {
             />
           </PanelSectionRow>
         )}
+        {!out && (
+        <PanelSectionRow>
+          <ToggleField
+            label="Permission pop-up"
+            description="Claude's approval requests pop up over the game with Allow and Deny. Off: they wait in this panel."
+            checked={askPopup}
+            onChange={(on) => {
+              askPopup = on;
+              localStorage.setItem("claude-ask-popup", on ? "on" : "off");
+              notify();
+            }}
+          />
+        </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <ToggleField
             label="A chat per game"
@@ -2026,6 +2136,10 @@ function Panel() {
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={() => perfCheckCall(deckContext())} disabled={running}>
               <Icon name="gauge" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>Performance check</span>
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={teachFpsSlider}>
+              <Icon name="gauge" size={16} />
+              <span style={{ flex: 1, textAlign: "left" }}>Teach the FPS slider</span>
             </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />

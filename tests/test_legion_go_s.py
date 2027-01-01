@@ -419,6 +419,25 @@ class GamescopeFpsCap(unittest.TestCase):
         self.assertIn("gamescope override (as Steam sends it)", r["routes"])
         self.assertIn("the way Steam's slider sends it", r["note"])
 
+    def test_slider_updated_when_learned(self):
+        sm = self.sm()
+        sent = []
+        async def cdp(body, args):
+            if "UpdateSettings(ARGS.b64)" in body:
+                sent.append(args["b64"])
+                return "true"
+            return '{"applied": []}'
+        vals = [55, 90]
+        with mock.patch.object(sm, "cdp_eval", cdp), \
+                mock.patch.object(sm.deck_tools, "gamescope_fps_limit", lambda: vals.pop(0) if vals else 90), \
+                mock.patch.object(sm.deck_tools, "set_gamescope_fps_limit", lambda v: None), \
+                mock.patch.object(sm.deck_tools, "gamescopectl_set_fps", lambda v: True), \
+                mock.patch.object(sm.deck_tools, "fps_slider_message", lambda v: f"MSG{v}"):
+            text, err = sm.call_tool("set_performance", {"fps_limit": 90})
+        self.assertFalse(err)
+        self.assertEqual(json.loads(text)["quick_access_slider"], "updated")
+        self.assertEqual(sent, ["MSG90"])
+
     def test_gamescope_still_old(self):
         text, err, _ = self.run_with([57, 57])
         self.assertTrue(err)
@@ -449,6 +468,35 @@ class GamescopeFpsCap(unittest.TestCase):
             self.assertEqual(dt.gamescope_fps_limit(), 0)
         with mock.patch.object(dt, "game_mode", lambda: False):
             self.assertIsNone(dt.gamescope_fps_limit())
+
+
+class FpsSliderLearning(unittest.TestCase):
+    """v1.0.15: the Quick Access slider kept showing 55 after Claude's cap worked through gamescope."""
+
+    def msg(self, fps, gameid=1030300):
+        import base64
+        return base64.b64encode(dt.pb_encode([[1, 0, gameid], [2, 2, [[2, 2, [[7, 0, 1], [33, 0, fps]]]]]])).decode()
+
+    def test_learn_and_replay(self):
+        import base64
+        with mock.patch.object(dt, "FPS_SLIDER_FILE", os.path.join(tempfile.mkdtemp(), "s.json")):
+            found = dt.learn_fps_slider([self.msg(50), self.msg(43)], 43)
+            self.assertEqual(found["path"], [2, 2, 33])
+            out = dt.fps_slider_message(90)
+            self.assertEqual(out, self.msg(90))
+
+    def test_not_found(self):
+        with mock.patch.object(dt, "FPS_SLIDER_FILE", os.path.join(tempfile.mkdtemp(), "s.json")):
+            with self.assertRaises(ValueError):
+                dt.learn_fps_slider([self.msg(50)], 43)
+            self.assertIsNone(dt.fps_slider_message(90))
+
+    def test_float_field(self):
+        import base64, struct
+        raw = dt.pb_encode([[4, 5, struct.pack("<f", 43.0)]])
+        with mock.patch.object(dt, "FPS_SLIDER_FILE", os.path.join(tempfile.mkdtemp(), "s.json")):
+            dt.learn_fps_slider([base64.b64encode(raw).decode()], 43)
+            self.assertEqual(base64.b64decode(dt.fps_slider_message(60)), dt.pb_encode([[4, 5, struct.pack("<f", 60.0)]]))
 
 
 class MicBadgeEvents(unittest.TestCase):

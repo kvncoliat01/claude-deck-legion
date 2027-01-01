@@ -79,6 +79,159 @@ def gamescope_fps_limit():
     return 0 if r.returncode == 0 and "not found" in (r.stdout + r.stderr) else None
 
 
+# --- the Quick Access FPS slider --------------------------------------------------------------------
+# The slider's number lives in a Steam setting Claude can't see by name on every SteamOS build (on the
+# Legion Go S it isn't per_app.fps_limit). So Claude learns it once: while the user moves the slider to
+# a known number, the frontend records the settings update Steam sends (SteamClient.System.Perf.
+# UpdateSettings, base64 protobuf). The field holding that number is found here, and the same message
+# with a new number is sent later, so the slider shows what Claude set.
+FPS_SLIDER_FILE = os.path.join(HOME, ".local/share/claude-deck/fps-slider.json")
+
+
+def _varint(buf, i):
+    shift = result = 0
+    while True:
+        if i >= len(buf):
+            raise ValueError("truncated varint")
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, i
+        shift += 7
+        if shift > 70:
+            raise ValueError("bad varint")
+
+
+def pb_decode(buf, depth=0):
+    """A protobuf message as [field, wire type, value] items; length-delimited values that parse as
+    messages become nested lists (a best guess, as with any schema-less decode)."""
+    out, i = [], 0
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        field, wt = key >> 3, key & 7
+        if field == 0:
+            raise ValueError("field 0")
+        if wt == 0:
+            v, i = _varint(buf, i)
+        elif wt == 1:
+            v, i = bytes(buf[i:i + 8]), i + 8
+        elif wt == 5:
+            v, i = bytes(buf[i:i + 4]), i + 4
+        elif wt == 2:
+            n, i = _varint(buf, i)
+            raw = bytes(buf[i:i + n])
+            if len(raw) != n:
+                raise ValueError("truncated")
+            i += n
+            v = raw
+            if raw and depth < 6:
+                try:
+                    v = pb_decode(raw, depth + 1)
+                except ValueError:
+                    v = raw
+        else:
+            raise ValueError(f"wire type {wt}")
+        if i > len(buf):
+            raise ValueError("truncated")
+        out.append([field, wt, v])
+    return out
+
+
+def _enc_varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def pb_encode(items):
+    out = bytearray()
+    for field, wt, v in items:
+        out += _enc_varint(field << 3 | wt)
+        if wt == 0:
+            out += _enc_varint(v)
+        elif wt == 2:
+            raw = pb_encode(v) if isinstance(v, list) else v
+            out += _enc_varint(len(raw)) + raw
+        else:
+            out += v
+    return bytes(out)
+
+
+def pb_find(items, target, path=()):
+    """Paths (field numbers, nested) to varint or float32 values equal to `target`."""
+    import struct
+    hits = []
+    for field, wt, v in items:
+        p = path + (field,)
+        if wt == 0 and v == target:
+            hits.append(("varint", p))
+        elif wt == 5 and abs(struct.unpack("<f", v)[0] - target) < 0.01:
+            hits.append(("float", p))
+        elif wt == 2 and isinstance(v, list):
+            hits += pb_find(v, target, p)
+    return hits
+
+
+def pb_set(items, path, kind, value):
+    import struct
+    for item in items:
+        if item[0] != path[0]:
+            continue
+        if len(path) == 1:
+            item[2] = int(value) if kind == "varint" else struct.pack("<f", float(value))
+            return True
+        if item[1] == 2 and isinstance(item[2], list) and pb_set(item[2], path[1:], kind, value):
+            return True
+    return False
+
+
+def learn_fps_slider(messages, target):
+    """From settings updates recorded while the slider was moved to `target`, find the field that
+    holds the slider's number and save the message as a template. Returns what was learned."""
+    import base64, json
+    found = None
+    for b64 in reversed([m for m in messages if m]):
+        try:
+            raw = base64.b64decode(b64)
+            items = pb_decode(raw)
+            if pb_encode(items) != raw:
+                continue  # wouldn't rebuild byte for byte: don't replay it
+        except (ValueError, TypeError):
+            continue
+        hits = pb_find(items, int(target))
+        if hits:
+            kind, path = hits[-1]
+            found = {"template": b64, "path": list(path), "kind": kind, "learned_with": int(target),
+                     "candidates": len(hits), "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+            break
+    if not found:
+        raise ValueError(f"None of the {len(messages)} settings updates Steam sent held {target}. "
+                         f"Set the slider to exactly {target} while learning.")
+    os.makedirs(os.path.dirname(FPS_SLIDER_FILE), exist_ok=True)
+    with open(FPS_SLIDER_FILE, "w") as f:
+        json.dump(found, f)
+    return found
+
+
+def fps_slider_message(fps):
+    """The learned slider update with `fps` in place of the learned number (base64), or None."""
+    import base64, json
+    try:
+        with open(FPS_SLIDER_FILE) as f:
+            learned = json.load(f)
+        items = pb_decode(base64.b64decode(learned["template"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not pb_set(items, learned["path"], learned.get("kind", "varint"), fps):
+        return None
+    return base64.b64encode(pb_encode(items)).decode()
+
+
 def gamescopectl_set_fps(fps):
     """Set gamescope's frame limiter the way Steam itself does: gamescope's app refresh-cycle
     override (Steam sends it over the gamescope_control protocol; gamescopectl's debug_set_fps_limit

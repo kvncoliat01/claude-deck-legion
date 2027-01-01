@@ -3,6 +3,10 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.15
+- **Permission pop-up:** when Claude needs your OK for a step (like an FPS cap or TDP change), a pop-up with **Deny** and **Allow** shows where you are, over the game too, so you can answer with the controller. Focus starts on Deny, B denies, and nothing is allowed unless you press Allow. If you leave it, nothing happens and the card still waits in the Claude panel. Questions and plans stay in the panel. Turn it off in Settings > Permission pop-up.
+- **Teach the FPS slider** (Settings): tap it, then set the Quick Access frame-limit slider to the number shown within 30 seconds. Claude learns which Steam setting the slider uses, and from then on an FPS cap Claude sets also moves the slider, so it shows Claude's number and doesn't send its old one back.
+
 ## v1.0.14
 - The FPS cap now also goes to gamescope the way Steam sends it: gamescope's app frame-rate override (the call behind the Quick Access slider, via `gamescopectl debug_set_fps_limit`). v1.0.13 only set gamescope's older GAMESCOPE_FPS_LIMIT property, which Steam's own override replaces whenever Steam re-applies its settings. The property is still set too, as a fallback and for reading back.
 - Steam can put its own slider value back when it re-applies its settings, for example when the Quick Access menu opens. If the game goes back to the slider's number, Claude says so instead of blaming the game.

@@ -650,6 +650,15 @@ class Plugin:
             await self._push("error", f"Couldn't reach Claude: {_clip(e, 400)}")
         return True
 
+    async def learn_fps_slider(self, messages, target):
+        """Settings > Teach the FPS slider: the settings updates Steam sent while the user set the
+        Quick Access frame-limit slider to `target`. Saves which field holds the slider's number."""
+        try:
+            found = deck_tools.learn_fps_slider(list(messages or [])[-20:], int(target))
+            return {"ok": True, "candidates": found["candidates"]}
+        except Exception as e:
+            return {"error": str(e)}
+
     async def perf_check(self, context=None):
         """Settings > Performance check: Claude runs the read-only perf_check tool and shows its output,
         so performance settings that don't stick can be looked into."""
