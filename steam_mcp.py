@@ -367,9 +367,18 @@ const apply = async (what, variants, check, describe) => {
 };
 if (ARGS.per_game_profile != null) {
   need("SetGameSpecificProfileEnabled");
+  // v1.0.21: the Legion's Steam leaves is_game_perf_profile_enabled out of the profile, and the old
+  // check took that as "already set", so the switch was never sent. Without the field, the state's
+  // active profile tells: the game's own id when its profile is in use, the general profile otherwise.
+  const profileOn = (s) => {
+    if (s.is_game_perf_profile_enabled !== undefined) return !!s.is_game_perf_profile_enabled;
+    const st = (fresh() && fresh().msgState) || {};
+    const cur = Number(st.current_game_id ?? fresh()?.nCurrentGameID ?? 0), act = Number(st.active_profile_game_id ?? fresh()?.nActiveProfileGameID ?? 0);
+    return cur && act ? act === cur : null;
+  };
   await apply("per_game_profile", [() => p.SetGameSpecificProfileEnabled(ARGS.per_game_profile)],
-    s => s.is_game_perf_profile_enabled === undefined || !!s.is_game_perf_profile_enabled === !!ARGS.per_game_profile,
-    s => s.is_game_perf_profile_enabled ? "a per-game profile" : "the default profile");
+    s => profileOn(s) === !!ARGS.per_game_profile,
+    s => { const on = profileOn(s); return on == null ? "no sign of which profile is in use" : on ? "a per-game profile" : "the default profile"; });
 }
 // Refresh rate before the FPS cap: the caps Steam offers depend on the refresh rate.
 if (ARGS.refresh_hz != null) {

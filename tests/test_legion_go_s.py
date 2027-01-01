@@ -266,6 +266,7 @@ const store = { msgSettingsPerApp: pa,
   SetFPSLimit: (a, b) => { calls.push(["fps", a, b]); if (takes(a)) pa.fps_limit = b; tell(); },
   SetFPSLimitEnabled: (a) => { calls.push(["on", a]); if (mode !== "ignore") pa.is_fps_limit_enabled = a; tell(); },
   SetDisplayRefreshRateManualHz: (a, b) => calls.push(["hz", a, b]),
+  SetGameSpecificProfileEnabled: (on) => { calls.push(["profile", on]); store.msgState = { ...store.msgState, active_profile_game_id: on ? "1030300" : "769" }; tell(); },
   // Route 2: a jspb-like request, sent as base64 to SteamClient.System.Perf.UpdateSettings.
   CreateSettingsUpdateRequest: () => { const d = {}; const per = {};
     ["fps_limit", "is_fps_limit_enabled", "tdp_limit", "is_tdp_limit_enabled"].forEach(k => per["set_" + k] = (v) => { d[k] = v; });
@@ -285,6 +286,13 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertEqual(res["calls"], [["fps", False, 30], ["on", True]])
         self.assertEqual((res["r"]["now"]["fps_limit"], res["r"]["verified"]), (30, True))
         self.assertEqual(res["r"]["profile"]["active_profile_game_id"], "769")
+
+    def test_per_game_profile_not_already_set(self):
+        """v1.0.21: the Legion's profile has no is_game_perf_profile_enabled; it was called "already set"."""
+        res = self.run_js("global", self.expr("set_performance", {"per_game_profile": True, "_wait_ms": 300}))
+        self.assertIn(["profile", True], res["calls"])
+        self.assertEqual(res["r"]["profile"]["active_profile_game_id"], "1030300")
+        self.assertNotIn("(already set)", json.dumps(res["r"]))
 
     def test_fps_with_decky_ui_lookup(self):
         res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 15, "_wait_ms": 300}))
@@ -915,7 +923,8 @@ class BlockGameInput(unittest.TestCase):
     def test_unload_is_bounded(self):
         src = open(os.path.join(ROOT, "main.py")).read()
         i = src.index("async def _unload")
-        self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 900])
+        self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 2000])
+        self.assertIn("_exit_backstop(1.0)", src[i:i + 2000])
 
 
 class ApprovalByController(unittest.TestCase):

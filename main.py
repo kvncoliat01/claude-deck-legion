@@ -445,6 +445,23 @@ class CodeDrop:
             writer.close()
 
 
+def _exit_backstop(delay):
+    """After Claude stops, end the plugin's process if it's still here `delay` s later, so Decky never
+    has to force-close it (a leftover thread can keep Python from exiting)."""
+    import threading
+
+    def go():
+        try:
+            import logging
+            logging.shutdown()
+        finally:
+            os._exit(0)
+
+    t = threading.Timer(delay, go)
+    t.daemon = True
+    t.start()
+
+
 def _version_tuple(v):
     """"1.0.21" -> (1, 0, 21, 0). A test build like "1.0.21-test" sorts just below its release,
     (1, 0, 21, -1), so the update check still offers the real 1.0.21 over it."""
@@ -547,22 +564,37 @@ class Plugin:
         decky.logger.info("Claude plugin loaded (session %s)", self.session_id)
 
     async def _unload(self):
-        # Decky force-closes a plugin that takes more than 5 s to stop, so everything stops at once
-        # with a shared time limit (v1.0.21; before, the steps ran one after another).
+        # Decky sends SIGTERM and kills the plugin 5 s later. Its own shutdown runs this, then stops the
+        # loop and exits, but Python then waits for any leftover thread (a download, a slow helper), and
+        # test4's 3.5 s limit on these steps alone still missed Decky's 5 s (Kevin's installs, Jan 1).
+        # So the steps share 2.5 s, each is timed in the log, and a backstop ends the process 1 s after.
+        t0 = time.time()
         try:
             self.input_block.release("Claude stopped")
         except Exception:
             pass
-        steps = [self.chords.stop(), self.recorder.cancel(), self.speaker.stop(), self._kill()]
+
+        async def timed(name, coro):
+            t = time.time()
+            try:
+                await coro
+            finally:
+                decky.logger.info("unload: %s took %.1f s", name, time.time() - t)
+
+        steps = [timed("controller", self.chords.stop()), timed("mic", self.recorder.cancel()),
+                 timed("voice", self.speaker.stop()), timed("claude", self._kill(fast=True))]
         try:
-            await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 3.5)
+            await asyncio.wait_for(asyncio.gather(*steps, return_exceptions=True), 2.5)
         except asyncio.TimeoutError:
-            decky.logger.info("unload: still stopping after 3.5 s")
-            if self.proc and self.proc.returncode is None:
-                try:
-                    self.proc.kill()
-                except Exception:
-                    pass
+            decky.logger.info("unload: still stopping after 2.5 s, ending it")
+        for proc in (self.proc, getattr(self.recorder, "proc", None), getattr(self.speaker, "proc", None)):
+            try:
+                if proc and proc.returncode is None:
+                    proc.kill()
+            except Exception:
+                pass
+        decky.logger.info("unload: done in %.1f s", time.time() - t0)
+        _exit_backstop(1.0)
 
     # --- persistence ---------------------------------------------------------
     def _load(self):
@@ -1746,18 +1778,19 @@ class Plugin:
             await self._kill()
             raise RuntimeError(f"Claude didn't start: {e}")
 
-    async def _kill(self):
+    async def _kill(self, fast=False):
         proc = self.proc
         if proc is None or proc.returncode is not None:
             return
         self.stopping = True
+        wait = 0.6 if fast else 1.5
         try:
             proc.stdin.close()  # graceful: the CLI exits on EOF
-            await asyncio.wait_for(proc.wait(), 1.5)
+            await asyncio.wait_for(proc.wait(), wait)
         except Exception:
             proc.terminate()  # Decky kills the whole plugin 5 s after asking it to stop
             try:
-                await asyncio.wait_for(proc.wait(), 1.5)
+                await asyncio.wait_for(proc.wait(), wait)
             except asyncio.TimeoutError:
                 proc.kill()
 
