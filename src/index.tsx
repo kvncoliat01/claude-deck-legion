@@ -422,10 +422,21 @@ const KEEP_MS = 4000, KEEP_MAX_MS = 180000;
 function waitingOverGame() {
   return asks.some((a) => a.kind === "tool" && overGameAsks.includes(a.id));
 }
+let dismissLogged = false;
 function dropKeepToast() {
-  try {
-    keepToast?.dismiss?.();
-  } catch {}
+  if (keepToast) {
+    let how = "";
+    try {
+      if (typeof keepToast.dismiss === "function") keepToast.dismiss();
+      else how = "no dismiss on this Decky, it ends by itself in 5 s";
+    } catch (e) {
+      how = `dismiss failed (${e}), it ends by itself in 5 s`;
+    }
+    if (how && !dismissLogged) {
+      dismissLogged = true;
+      logUi(`approval notification: ${how}`);
+    }
+  }
   keepToast = null;
 }
 function keepToastTick() {
