@@ -824,6 +824,22 @@ class TestBuildVersion(unittest.TestCase):
         self.assertLess(v("1.0.9"), v("1.0.10"))
 
 
+class ApprovalWaitsForPanel(unittest.TestCase):
+    """v1.0.21-test2: an approval that arrived with the panel open popped up nowhere (Kevin, 18:52Z)."""
+
+    def test_frontend_pops_on_close_and_logs(self):
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn('showWaitingAsks("panel closed")', src)
+        self.assertIn("pop-up waits until it closes", src)
+        self.assertIn('callable<[msg: string], boolean>("ui_log")', src)
+
+    def test_backend_logs(self):
+        src = open(os.path.join(ROOT, "main.py")).read()
+        self.assertIn("async def ui_log", src)
+        self.assertIn('"approval %s arrived', src)
+        self.assertIn('"approval %s answered', src)
+
+
 class ApprovalByController(unittest.TestCase):
     """v1.0.21: over a game the pop-up showed but touches went to the game; Y1 + A / Y1 + B answer it."""
 

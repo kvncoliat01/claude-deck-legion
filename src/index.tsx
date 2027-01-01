@@ -81,6 +81,8 @@ type Ptt = string; // "l4r4", "off", or a recorded "m:<low>:<high>" combo
 type Voice = "off" | "voice" | "always";
 
 const getState = callable<[], State>("get_state");
+const uiLog = callable<[msg: string], boolean>("ui_log");
+const logUi = (msg: string) => void uiLog(msg).catch(() => {});
 const send = callable<[prompt: string, context: Record<string, string>, screenshot: string | null, spoken: boolean], boolean>("send");
 const setVoiceCall = callable<[voice: Voice], boolean>("set_voice");
 const stopSpeaking = callable<[], boolean>("stop_speaking");
@@ -224,6 +226,8 @@ function useStore(counts = true) {
     return () => {
       subscribers.delete(f);
       if (counts) viewers--;
+      // v1.0.21: an approval that came while the panel was open pops up once it closes.
+      if (counts && viewers === 0) setTimeout(() => showWaitingAsks("panel closed"), 300);
     };
   }, []);
 }
@@ -361,14 +365,41 @@ function AskOverGame() {
   );
 }
 
+/** Shows one approval pop-up, over the game or as a Steam dialog; false (with the reason logged) if not now. */
+function popAsk(ask: Ask, why: string): boolean {
+  const skip = !askPopup ? "pop-up turned off in Settings" : ask.kind !== "tool" ? `${ask.kind} stays in the panel` : viewers ? "Claude panel is open, pop-up waits until it closes" : "";
+  if (skip) {
+    logUi(`approval ${ask.id.slice(-6)} (${why}): no pop-up, ${skip}`);
+    return false;
+  }
+  if (Router.MainRunningApp) {
+    if (!overGameAsks.includes(ask.id)) overGameAsks = [...overGameAsks, ask.id];
+    logUi(`approval ${ask.id.slice(-6)} (${why}): pop-up shown over the game`);
+  } else {
+    openAskModal(ask);
+    logUi(`approval ${ask.id.slice(-6)} (${why}): pop-up shown as a dialog`);
+  }
+  return true;
+}
+
+/** Approvals still waiting that haven't popped up yet (they came while the panel was open). */
+function showWaitingAsks(why: string) {
+  if (viewers) return;
+  let shown = 0;
+  for (const a of asks) {
+    if (a.kind !== "tool" || overGameAsks.includes(a.id) || askModals.has(a.id)) continue;
+    if (popAsk(a, why)) shown++;
+  }
+  if (shown) notify();
+}
+
 function onAsk(ask: Ask) {
   asks = [...asks.filter((a) => a.id !== ask.id), ask];
+  logUi(`approval ${ask.id.slice(-6)} arrived: ${ask.kind} ${ask.tool}, panel ${viewers ? "open" : "closed"}, ${Router.MainRunningApp ? "game running" : "no game"}`);
   // Tool approvals (like FPS or TDP changes) pop up where you are; questions and plans stay in the panel.
-  // Over a game they draw like the answer caption; elsewhere they open as a Steam dialog.
-  if (askPopup && ask.kind === "tool" && !viewers) {
-    if (Router.MainRunningApp) overGameAsks = [...overGameAsks, ask.id];
-    else openAskModal(ask);
-  }
+  // Over a game they draw like the answer caption; elsewhere they open as a Steam dialog. If the panel
+  // is open, the pop-up waits until it closes (showWaitingAsks).
+  popAsk(ask, "new");
   if (!viewers || ptt !== "idle") {
     toaster.toast({
       title: ask.kind === "question" ? "Claude has a question" : ask.kind === "plan" ? "Claude has a plan" : "Claude needs your OK",

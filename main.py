@@ -900,6 +900,11 @@ class Plugin:
         head = "<deck_context>\n" + "\n".join(lines) + "\n</deck_context>\n\n" if lines else ""
         return head + prompt
 
+    async def ui_log(self, msg):
+        """A line from the frontend for the Decky log (approval pop-ups, v1.0.21)."""
+        decky.logger.info("ui: %s", str(msg)[:300])
+        return True
+
     async def _approval_keys(self, lo, hi):
         """Y1 + A allows, Y1 + B denies the oldest pending tool approval (v1.0.21): over a game the
         pop-up shows but touches go to the game on the Legion Go S. Only a press made after the card
@@ -921,6 +926,7 @@ class Plugin:
         card = self.asks.pop(rid, None)
         if not card:
             return False
+        decky.logger.info("approval %s answered: %s", rid[-6:], decision)
         req = card["_req"]
         if decision in ("allow", "always"):
             inp = dict(req.get("input") or {})
@@ -1816,6 +1822,7 @@ class Plugin:
                     "plan": inp.get("plan") if kind == "plan" else None,
                     "ts": time.time(), "_req": req}
             self.asks[rid] = card
+            decky.logger.info("approval %s arrived: %s %s", rid[-6:], kind, name)
             await decky.emit("claude_ask", {k: v for k, v in card.items() if k != "_req"})
         else:
             self._respond(rid, {})

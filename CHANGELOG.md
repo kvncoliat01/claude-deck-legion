@@ -6,6 +6,7 @@ support. Downloads are in the [updates folder](updates/).
 ## v1.0.21
 - The FPS slider now follows Claude's cap on the Legion Go S (Kevin confirmed on v1.0.20: 90 FPS in the game and on the slider).
 - Approve with the controller. Over a game, the Allow or Deny pop-up showed but taps went through to the game. Now hold Y1 and press A to allow, or hold Y1 and press B to deny. The back paddle has to be held, so a plain A or B meant for the game never answers it, and only a press made after the pop-up appears counts. The pop-up says so. Questions and plans still wait in the Claude panel.
+- If an approval comes while the Claude panel is open, its pop-up now shows as soon as the panel closes, so a change never sits waiting with no pop-up. The Decky log now says when an approval arrives, when its pop-up shows and why one didn't.
 
 ## v1.0.20
 - Teach the FPS slider found where the slider saves. Kevin's Legion Go S report (slider moved from 77 to 63) showed it: the Quick Access slider saves the frame limit with Steam's client settings call, as a one-field settings message that held 63. Teach now learns that message, and when Claude sets an FPS cap it sends the same message with its number, so the slider shows Claude's cap. Teach once more after updating.
