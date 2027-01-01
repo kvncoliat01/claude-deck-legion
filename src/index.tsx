@@ -1414,7 +1414,7 @@ function onLifetime(n: { unAppID: number; bRunning: boolean }) {
   });
 }
 
-/** After a Steam screenshot (Steam + R1), offer to ask about it. */
+/** After a Steam screenshot (Steam + R1 on a Deck, Legion + R1 on a Legion Go S), offer to ask about it. */
 async function onScreenshot() {
   try {
     const s = await SteamClient.Screenshots.GetLastScreenshotTaken();
@@ -1445,7 +1445,8 @@ async function onBattery(b: { flLevel?: number; nSecondsRemaining?: number }) {
   const app = Router.MainRunningApp;
   if (!app || (b.flLevel ?? 1) > 0.2 || batteryWarned.has(Number(app.appid))) return;
   const state = (await batteryStatus().catch(() => null)) ?? "";
-  if (!/discharging/i.test(state)) return;
+  // Only when it's running on battery. If the battery's status can't be read, trust Steam's warning.
+  if (state && !/discharging/i.test(state)) return;
   batteryWarned.add(Number(app.appid));
   const pct = Math.round((b.flLevel ?? 0) * 100);
   const mins = b.nSecondsRemaining && b.nSecondsRemaining > 0 ? Math.round(b.nSecondsRemaining / 60) : null;

@@ -732,12 +732,20 @@ class ChordWatcher:
 
 # --- status ---------------------------------------------------------------------------
 
-def battery():
-    for bat in glob.glob("/sys/class/power_supply/BAT*"):
+def battery(base="/sys/class/power_supply"):
+    """'NN% (status)' for the internal battery. Looks for any supply of type Battery, not only
+    BAT*, since handhelds name it differently; skips controller/peripheral batteries."""
+    def read(path):
+        with open(path) as f:
+            return f.read().strip()
+
+    for sup in sorted(glob.glob(os.path.join(base, "*"))):
         try:
-            cap = open(f"{bat}/capacity").read().strip()
-            status = open(f"{bat}/status").read().strip().lower()
-            return f"{cap}% ({status})"
+            if read(f"{sup}/type") != "Battery":
+                continue
+            if os.path.exists(f"{sup}/scope") and read(f"{sup}/scope").lower() == "device":
+                continue  # a controller's or headset's battery, not the handheld's
+            return f"{read(f'{sup}/capacity')}% ({read(f'{sup}/status').lower()})"
         except OSError:
             continue
     return None

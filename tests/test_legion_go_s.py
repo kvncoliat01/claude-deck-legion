@@ -113,6 +113,37 @@ class FindPad(unittest.TestCase):
             self.assertIsNone(dt.find_pad())
 
 
+class Battery(unittest.TestCase):
+    def test_finds_system_battery(self):
+        tmp = tempfile.mkdtemp()
+        for name, files in {"ADP1": {"type": "Mains"},
+                            "hid-headset-battery": {"type": "Battery", "scope": "Device", "capacity": "80", "status": "Discharging"},
+                            "BAT0": {"type": "Battery", "capacity": "19", "status": "Discharging"}}.items():
+            os.makedirs(os.path.join(tmp, name))
+            for k, v in files.items():
+                with open(os.path.join(tmp, name, k), "w") as f:
+                    f.write(v + "\n")
+        self.assertEqual(dt.battery(tmp), "19% (discharging)")
+        self.assertIsNone(dt.battery(tempfile.mkdtemp()))
+
+
+class Prompt(unittest.TestCase):
+    def test_go_s_prompt_has_no_deck(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        with mock.patch.object(dt, "_device", "legion_go_s"):
+            text = main._system_prompt()
+        body = text.split("\n- This handheld is a Lenovo")[0]
+        self.assertNotRegex(body, r"\bDeck\b")
+        self.assertIn("Legion Go S", text)
+        with mock.patch.object(dt, "_device", "steam_deck"):
+            self.assertEqual(main._system_prompt(), main.SYSTEM_PROMPT)
+
+
 class Watcher(unittest.TestCase):
     def test_chord_fires_on_go_s(self):
         events = []

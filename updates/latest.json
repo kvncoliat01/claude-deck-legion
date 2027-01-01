@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "zip": "claude-deck-1.0.2.zip",
-  "sha256": "65587cc01e46a6a3bbcf5aad0a9cb38d9e03b0be8a943cdddadfc0e5292397f5",
-  "notes": "Hold-to-ask answers now pop up over the game on the Legion Go S: the answer also goes out as a Steam notification (Settings > Answer pop-up in games). Notifications show again while you play."
+  "version": "1.0.3",
+  "zip": "claude-deck-1.0.3.zip",
+  "sha256": "a9ce1de6d593d52c20872a66bb7ba41c0443b5b87c62f85f296d048593f74fe7",
+  "notes": "Legion Go S checks: refresh rate and TDP changes respect the handheld own limits (up to 120 Hz), TDP uses the per-game profile, battery found by type, Claude says handheld instead of Deck. Includes the in-game answer pop-up from 1.0.2."
 }

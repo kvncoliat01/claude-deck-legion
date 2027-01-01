@@ -183,10 +183,15 @@ def _system_prompt():
     """SYSTEM_PROMPT with the handheld it's really running on."""
     name = deck_tools.device_name()
     text = SYSTEM_PROMPT.replace("the user's Steam Deck", f"the user's {name}")
+    if deck_tools.device() != "steam_deck":
+        text = re.sub(r"\bDeck\b", "handheld", text)  # "only Deck tasks", "the Deck stays awake"...
     if deck_tools.device() == "legion_go_s":
         text += ("\n- This handheld is a Lenovo Legion Go S running SteamOS, not a Steam Deck. When hardware "
                  "matters (buttons, screen, performance, battery, mods, compatibility reports), give advice "
-                 "for the Legion Go S. Its two back paddles are Y1 (left) and Y2 (right).")
+                 "for the Legion Go S: its 8-inch 1920x1200 screen (up to 120 Hz with VRR), its TDP range "
+                 "(check get_performance's limits before setting one), and its buttons: Legion and QAM "
+                 "buttons, two back paddles Y1 (left) and Y2 (right), no L5/R5 and no left trackpad. "
+                 "Steam Deck compatibility ratings are a rough guide only, because the screen and chip differ.")
     return text
 
 
@@ -250,7 +255,7 @@ def deck_policy(inp):
         if "distrobox enter" not in cmd:
             for rx, why in DENY_BASH:
                 if rx.search(cmd):
-                    return out("deny", f"Blocked by Deck policy: {why}.")
+                    return out("deny", f"Blocked by plugin policy: {why}.")
         if ASK_BASH.search(cmd) and inp.get("permission_mode") != "bypassPermissions":
             return out("ask", "Deletes, stops or changes system state.")
     elif tool == "mcp__steam__steam_js" and inp.get("permission_mode") != "bypassPermissions":
@@ -645,7 +650,7 @@ class Plugin:
                 if rules:
                     resp["updatedPermissions"] = [dict(rules[0], destination="session")]
         else:
-            resp = {"behavior": "deny", "message": "The user tapped Deny on the Deck.", "interrupt": False}
+            resp = {"behavior": "deny", "message": "The user tapped Deny on the handheld.", "interrupt": False}
         self._respond(rid, resp)
         if card["kind"] == "plan" and decision != "deny":
             self.mode = "edits" if decision == "always" else "ask"

@@ -214,14 +214,25 @@ return { perf_api_available: !!SteamClient.System.Perf, current_game_id: p?.nCur
                        "fps_limit/refresh_hz apply to the current game's profile (or global profile).",
         "schema": {
             "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap"},
-            "refresh_hz": {"type": "integer", "description": "Display refresh rate (40-60 LCD, 45-90 OLED)"},
-            "tdp_watts": {"type": "integer", "description": "TDP limit in watts; 0 disables the limit"},
+            "refresh_hz": {"type": "integer", "description": "Display refresh rate in Hz. The allowed range depends on the "
+                           "handheld (Steam Deck LCD 40-60, OLED 45-90, Legion Go S up to 120); get_performance's limits has it"},
+            "tdp_watts": {"type": "integer", "description": "TDP limit in watts; 0 disables the limit. The allowed range "
+                          "depends on the handheld; get_performance's limits has it"},
             "per_game_profile": {"type": "boolean", "description": "Use a game-specific profile for the current game"},
             "perf_overlay_level": {"type": "integer", "description": "Performance overlay level 0-4"},
         },
         "js": r"""
 const p = perfStore();
 const done = [];
+// Check values against this handheld's own limits (they differ between Steam Deck models and
+// the Legion Go S), so a Deck-sized value is never forced onto another screen or chip.
+const lim = p?.msgLimits || {};
+const range = (v, lo, hi, what, unit) => {
+  if (v > 0 && lo != null && hi != null && hi > 0 && (v < lo || v > hi))
+    throw new Error(`${what} ${v}${unit} is outside this handheld's range (${lo}-${hi}${unit})`);
+};
+if (ARGS.refresh_hz != null) range(ARGS.refresh_hz, lim.display_refresh_manual_hz_min, lim.display_refresh_manual_hz_max, "Refresh rate", " Hz");
+if (ARGS.tdp_watts != null) range(ARGS.tdp_watts, lim.tdp_limit_min, lim.tdp_limit_max, "TDP", " W");
 const needsPerf = ["fps_limit", "refresh_hz", "per_game_profile", "perf_overlay_level"].some(k => ARGS[k] != null);
 if (needsPerf && (!SteamClient.System.Perf || !p)) throw new Error("Steam performance API unavailable (only works in Game Mode)");
 if (ARGS.per_game_profile != null) { p.SetGameSpecificProfileEnabled(ARGS.per_game_profile); done.push("per_game_profile"); await sleep(300); }
@@ -233,13 +244,21 @@ if (ARGS.fps_limit != null) {
 if (ARGS.refresh_hz != null) { p.SetDisplayRefreshRateManualHz(false, ARGS.refresh_hz); done.push("refresh_hz"); }
 if (ARGS.perf_overlay_level != null) { p.SetPerfOverlayLevel(ARGS.perf_overlay_level); done.push("perf_overlay_level"); }
 if (ARGS.tdp_watts != null) {
-  if (ARGS.tdp_watts > 0) { await setSetting("steamos_tdp_limit_enabled", true); await setSetting("steamos_tdp_limit", ARGS.tdp_watts); }
-  else await setSetting("steamos_tdp_limit_enabled", false);
-  done.push("tdp");
+  if (p && typeof p.SetTDPLimitEnabled === "function" && typeof p.SetTDPLimit === "function") {
+    // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
+    if (ARGS.tdp_watts > 0) { p.SetTDPLimit(false, ARGS.tdp_watts); p.SetTDPLimitEnabled(true); }
+    else p.SetTDPLimitEnabled(false);
+    done.push("tdp (profile)");
+  } else {
+    if (ARGS.tdp_watts > 0) { await setSetting("steamos_tdp_limit_enabled", true); await setSetting("steamos_tdp_limit", ARGS.tdp_watts); }
+    else await setSetting("steamos_tdp_limit_enabled", false);
+    done.push("tdp");
+  }
 }
 await sleep(500);
 const s = settingsStore.settings || {};
-return { applied: done, per_app: p?.msgSettingsPerApp, tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
+return { applied: done, per_app: p?.msgSettingsPerApp, limits: p?.msgLimits,
+         tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
     },
 }

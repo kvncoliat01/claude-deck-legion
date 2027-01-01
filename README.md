@@ -63,6 +63,11 @@
   notification, which Steam draws over any game (*Caption and notification*, the Go S default).
   *Caption only* and *Notification only* are there too; a Steam Deck keeps *Caption only*. Other
   toasts (approvals, replies) also show again while you play.
+- **Go S checks across the plugin.** Refresh rate and TDP changes are checked against the
+  handheld's own limits (the Go S screen goes up to 120 Hz), and TDP uses SteamOS's per-game
+  profile where Steam has it. The battery is found by type, not only as `BAT*`, and the low-battery
+  offer still shows when its status can't be read. Claude's instructions and messages say
+  "handheld" instead of "Deck" off a Steam Deck.
 - Claude is told which handheld it's on, so its hardware advice fits the Go S.
 
 On a Steam Deck the plugin works as before.
