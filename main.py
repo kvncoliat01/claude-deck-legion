@@ -445,28 +445,13 @@ class CodeDrop:
             writer.close()
 
 
-def _exit_backstop(delay, kids=lambda: []):
-    """End the plugin's process `delay` s after Claude starts stopping if it's still here, killing
-    its child processes first, so Decky never has to force-close it (a stalled loop or a leftover
-    thread can keep Python from exiting). Runs on its own thread, not the event loop."""
-    import signal
+def _exit_backstop(delay):
+    """After Claude stops, end the plugin's process if it's still here `delay` s later, so Decky never
+    has to force-close it (a leftover thread can keep Python from exiting)."""
     import threading
 
     def go():
         try:
-            for p in kids():
-                try:
-                    if p.returncode is None:
-                        try:
-                            os.killpg(p.pid, signal.SIGKILL)
-                        except Exception:
-                            os.kill(p.pid, signal.SIGKILL)
-                except Exception:
-                    pass
-            try:
-                decky.logger.info("unload: backstop ended the plugin after %.1f s", delay)
-            except Exception:
-                pass
             import logging
             logging.shutdown()
         finally:
@@ -584,11 +569,6 @@ class Plugin:
         # test4's 3.5 s limit on these steps alone still missed Decky's 5 s (Kevin's installs, Jan 1).
         # So the steps share 2.5 s, each is timed in the log, and a backstop ends the process 1 s after.
         t0 = time.time()
-        # test8's log: the steps below started, then the loop stalled closing the Claude process, so a
-        # backstop at the end never ran. This one runs on its own thread from the start: at 3.5 s it
-        # kills the child processes itself and ends the plugin, whatever the loop is doing.
-        kids = lambda: [p for p in (self.proc, getattr(self.recorder, "proc", None), getattr(self.speaker, "proc", None)) if p]  # noqa: E731
-        _exit_backstop(3.5, kids)
         try:
             self.input_block.release("Claude stopped")
         except Exception:
@@ -614,6 +594,7 @@ class Plugin:
             except Exception:
                 pass
         decky.logger.info("unload: done in %.1f s", time.time() - t0)
+        _exit_backstop(1.0)
 
     # --- persistence ---------------------------------------------------------
     def _load(self):

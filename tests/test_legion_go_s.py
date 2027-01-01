@@ -929,9 +929,7 @@ class BlockGameInput(unittest.TestCase):
         src = open(os.path.join(ROOT, "main.py")).read()
         i = src.index("async def _unload")
         self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 2000])
-        head = src[i:i + 1200]
-        self.assertIn("_exit_backstop(3.5, kids)", head)  # started first, on its own thread
-        self.assertLess(head.index("_exit_backstop(3.5"), head.index("self.input_block.release"))
+        self.assertIn("_exit_backstop(1.0)", src[i:i + 2000])
 
 
 class ApprovalByController(unittest.TestCase):
