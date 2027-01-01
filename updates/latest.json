@@ -1,6 +1,6 @@
 {
-  "version": "1.0.17",
-  "zip": "claude-deck-1.0.17.zip",
-  "sha256": "d5d3fdaecacc29846368e760f2f292d24e3926d12fa5916e1bd087c9187737da",
-  "notes": "Teach the FPS slider now learns from Steam's own frame-limit setting, so Claude's cap can move the slider. The Report uploads window closes by itself after your phone saves the token."
+  "version": "1.0.18",
+  "zip": "claude-deck-1.0.18.zip",
+  "sha256": "48500e98d2fac5f1279d9c6831fb97fcd7e3db3637c7cbd249daef6c766ff4b8",
+  "notes": "Teach the FPS slider reads the slider's number on screen and watches every Steam call. Performance check moved lower in Settings. New Remote debug (SSH) switch for testing, off by default."
 }
