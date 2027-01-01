@@ -1,6 +1,6 @@
 {
-  "version": "1.0.9",
-  "zip": "claude-deck-1.0.9.zip",
-  "sha256": "4efc788a4685e015ac396f95367eb5701531e32baba6852c0788701eb887d688",
-  "notes": "FPS cap, refresh rate and TDP changes are read back from Steam and only reported as done when Steam shows them. Claude tries the other form of Steam's call once, and only uses FPS caps Steam offers at the current refresh rate."
+  "version": "1.0.10",
+  "zip": "claude-deck-1.0.10.zip",
+  "sha256": "4cb819509d5b955e0977e43ba726a3af506e3a64952bf254992b60d0b76e05e5",
+  "notes": "Steam tools now run where Decky and the Quick Access menu run, so an FPS cap Claude sets is the one the menu shows. New Performance check button in Settings reports what Steam shows for the game's performance profile."
 }
