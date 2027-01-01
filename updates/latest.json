@@ -1,6 +1,6 @@
 {
-  "version": "1.0.15",
-  "zip": "claude-deck-1.0.15.zip",
-  "sha256": "eab42e6793af036f4efce7c04af245118d5c0fb809c89995bbf9249791405433",
-  "notes": "Permission pop-up: Deny and Allow show over the game when Claude needs your OK. Teach the FPS slider: once taught, an FPS cap Claude sets also moves the Quick Access slider."
+  "version": "1.0.16",
+  "zip": "claude-deck-1.0.16.zip",
+  "sha256": "a2bdbfdd331c789fa5e90b9603170bad4e44cad358a5afc3f43a5bba4a9838ac",
+  "notes": "Teach the FPS slider now watches all of Steam and learns any number you set. Allow and Deny pop up over the game. Send report copies a report of performance changes (and uploads it to your private reports repo once a token is set). Low-battery notice shows once and a tap works."
 }
