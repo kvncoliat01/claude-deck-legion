@@ -7,6 +7,11 @@
 **Hold both back paddles in any game and ask Claude.** It sees your screen, answers over the game,
 says it out loud, and can fix things on your Lenovo Legion Go S running SteamOS.
 
+> [!IMPORTANT]
+> **For the Legion Go S with SteamOS only.** It doesn't work on the Windows version of the Legion Go S:
+> it's a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin, and Decky and Game
+> Mode exist only on SteamOS. A Go S that came with Windows needs SteamOS installed first.
+
 <p>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-D97757?style=flat-square"></a>
   <img alt="Legion Go S" src="https://img.shields.io/badge/Lenovo-Legion%20Go%20S-E2231A?style=flat-square">
@@ -158,7 +163,7 @@ Claude snapshots the saves and can put them back. Games with anti-cheat are off 
 
 | | |
 |---|---|
-| A Lenovo Legion Go S with SteamOS | in Game Mode |
+| A Lenovo Legion Go S running **SteamOS** (not Windows) | in Game Mode |
 | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 3.2.8+ | the plugin loader |
 | A Claude account | Pro or Max subscription (or an API key) |
 
@@ -248,6 +253,13 @@ flowchart LR
 ---
 
 ## FAQ
+
+<details>
+<summary><b>Does it work on the Windows version of the Legion Go S?</b></summary>
+
+No. It needs SteamOS, because Decky Loader and Game Mode only run there. On Windows, Claude Code
+itself still runs in a terminal, but this plugin and its buttons don't.
+</details>
 
 <details>
 <summary><b>Is this made by Anthropic, Lenovo or Valve?</b></summary>
