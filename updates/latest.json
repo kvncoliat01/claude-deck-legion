@@ -1,6 +1,6 @@
 {
-  "version": "1.0.16",
-  "zip": "claude-deck-1.0.16.zip",
-  "sha256": "a2bdbfdd331c789fa5e90b9603170bad4e44cad358a5afc3f43a5bba4a9838ac",
-  "notes": "Teach the FPS slider now watches all of Steam and learns any number you set. Allow and Deny pop up over the game. Send report copies a report of performance changes (and uploads it to your private reports repo once a token is set). Low-battery notice shows once and a tap works."
+  "version": "1.0.17",
+  "zip": "claude-deck-1.0.17.zip",
+  "sha256": "d5d3fdaecacc29846368e760f2f292d24e3926d12fa5916e1bd087c9187737da",
+  "notes": "Teach the FPS slider now learns from Steam's own frame-limit setting, so Claude's cap can move the slider. The Report uploads window closes by itself after your phone saves the token."
 }
