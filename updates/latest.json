@@ -1,6 +1,6 @@
 {
-  "version": "1.0.14",
-  "zip": "claude-deck-1.0.14.zip",
-  "sha256": "db984c4e942216387ca2ecf171dcbca989c61942104898c734377f0371fd3e36",
-  "notes": "The FPS cap now goes to gamescope the way the Quick Access slider sends it. Claude no longer blames the game when a slider cap holds it, and the Performance check lists every FPS value it finds."
+  "version": "1.0.15",
+  "zip": "claude-deck-1.0.15.zip",
+  "sha256": "eab42e6793af036f4efce7c04af245118d5c0fb809c89995bbf9249791405433",
+  "notes": "Permission pop-up: Deny and Allow show over the game when Claude needs your OK. Teach the FPS slider: once taught, an FPS cap Claude sets also moves the Quick Access slider."
 }
