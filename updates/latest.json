@@ -1,6 +1,6 @@
 {
-  "version": "1.0.10",
-  "zip": "claude-deck-1.0.10.zip",
-  "sha256": "4cb819509d5b955e0977e43ba726a3af506e3a64952bf254992b60d0b76e05e5",
-  "notes": "Steam tools now run where Decky and the Quick Access menu run, so an FPS cap Claude sets is the one the menu shows. New Performance check button in Settings reports what Steam shows for the game's performance profile."
+  "version": "1.0.11",
+  "zip": "claude-deck-1.0.11.zip",
+  "sha256": "d1a18969e6c3295f6e7a6b2443044e54c30afea612cc0bff79466a82f2fe8267",
+  "notes": "FPS cap and TDP changes count only once Steam confirms them, with an automatic fallback to a direct settings update. Any FPS cap from 10 works with VRR on. Refresh rate changes are reported as unavailable on the Legion Go S."
 }
