@@ -33,7 +33,7 @@ import { CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "rea
 import { Ask, AskCard, ghostBtn, primaryBtn } from "./asks";
 import { Icon, IconName, toolIcon } from "./icons";
 import { Markdown } from "./markdown";
-import { SetupCard, SignInBanner, SignOutRow, UpdateRow, onAuthEvent, pluginVersion } from "./setup";
+import { SetupCard, SignInBanner, SignOutRow, UpdateRow, onAuthEvent, pluginVersion, useSignedOut } from "./setup";
 import { SignInCard, installSignInBridge, pendingSignIns, qrDataUrl } from "./signin";
 import { CSS, THEMES, ThemeId, installFonts, themeById, themeVars, v } from "./theme";
 
@@ -249,7 +249,7 @@ const handlers: [string, (x: any) => void][] = [
   ["claude_speaking", (on: boolean) => ((speaking = on), notify())],
   ["claude_ptt", (e: any) => onPtt(e)],
   ["claude_chat", () => getState().then((st) => (applyState(st), (streaming = ""), notify()))],
-  ["claude_auth", onAuthEvent],
+  ["claude_auth", (e: { signed_in: boolean }) => (e?.signed_in || ((usage = null), (remoteUrl = null), notify()), onAuthEvent(e))],
   ["claude_setup", (e: any) => e?.done && !e.error && voiceAvailable().then((ok) => ((hasVoice = ok), notify()))],
 ];
 
@@ -1739,6 +1739,8 @@ function Jobs() {
 
 function Panel() {
   useStore();
+  // Signed out: only the sign-in card and the settings that work without an account.
+  const out = useSignedOut();
   const app = Router.MainRunningApp;
   const turns = toTurns(history);
   const lastTurn = turns[turns.length - 1];
@@ -1764,6 +1766,8 @@ function Panel() {
 
           <SetupCard />
 
+          {!out && (
+          <>
           {app && (
             <div style={{ ...wide, display: "flex", gap: "12px", alignItems: "center", padding: "10px 12px", borderRadius: v("r"), background: v("surface") }}>
               <div style={{ width: "36px", height: "36px", flexShrink: 0, borderRadius: v("r-sm"), background: v("surface2"), display: "flex", alignItems: "center", justifyContent: "center", color: v("dim") }}>
@@ -1844,12 +1848,16 @@ function Panel() {
               <Icon name="chevronRight" size={15} />
             </DialogButton>
           </Stack>
+          </>
+          )}
         </Stack>
       </PanelSection>
 
-      <Jobs />
+      {!out && <Jobs />}
 
       <PanelSection title="Settings">
+        {!out && (
+        <>
         <PanelSectionRow>
           <DropdownItem
             label="Model"
@@ -1914,9 +1922,6 @@ function Panel() {
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <ControllerInput />
-        </PanelSectionRow>
-        <PanelSectionRow>
           <ToggleField
             label="A chat per game"
             description="Questions asked in a game go to that game's own chat."
@@ -1927,6 +1932,11 @@ function Panel() {
               setGameThreads(on);
             }}
           />
+        </PanelSectionRow>
+        </>
+        )}
+        <PanelSectionRow>
+          <ControllerInput />
         </PanelSectionRow>
         <PanelSectionRow>
           <DropdownItem
@@ -1939,6 +1949,7 @@ function Panel() {
         <Stack gap={8} style={{ padding: "10px 0 4px" }}>
           <UpdateRow />
           <SignOutRow />
+          {!out && (
           <Focusable style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />
@@ -1957,7 +1968,8 @@ function Panel() {
               </DialogButton>
             )}
           </Focusable>
-          {usage?.unifiedWindows && (
+          )}
+          {!out && usage?.unifiedWindows && (
             <div style={{ ...wide, display: "flex", flexDirection: "column", gap: "10px", padding: "12px", borderRadius: v("r"), background: v("sunken") }}>
               <Meter label="Session" w={usage.unifiedWindows.five_hour} />
               <Meter label="Week" w={usage.unifiedWindows.seven_day} />

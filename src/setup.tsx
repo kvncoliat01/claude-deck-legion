@@ -418,6 +418,14 @@ export function SignOutRow() {
   );
 }
 
+/** True once we know Claude can't be used yet (not installed or not signed in), so the panel
+ *  shows the setup/sign-in card and only the settings that work without an account. Re-renders
+ *  the caller when that changes. */
+export function useSignedOut() {
+  useSetup();
+  return !!status && (!status.claude || !status.signed_in);
+}
+
 export function pluginVersion() {
   return status?.plugin_version ?? null;
 }

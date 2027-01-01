@@ -776,6 +776,8 @@ class Plugin:
                 code, out = await self._cmd(CLAUDE, "auth", "status", "--json", timeout=20)
                 info = json.loads(out[out.find("{"):]) if "{" in out else {}
                 st["signed_in"] = bool(info.get("loggedIn"))
+                if not st["signed_in"]:
+                    await self._forget_account()  # e.g. signed out in a terminal, or an old saved state
                 st["plan"] = info.get("subscriptionType") or info.get("authMethod")
                 if st["signed_in"]:
                     self.auth_lost = False
@@ -881,6 +883,15 @@ class Plugin:
         decky.logger.warning("login_finish failed: %s", log)
         return {"error": "That code didn't work. Start again and paste the new code.", "log": log}
 
+    async def _forget_account(self):
+        """Drop what belonged to the signed-in account (plan usage, account info, phone link), so a
+        signed-out panel shows none of it, also after the panel or Steam restarts."""
+        changed = bool(self.usage or self.info or self.remote_url)
+        self.usage, self.info, self.remote_url = None, {}, None
+        if changed:
+            self._save()
+            await decky.emit("claude_usage", None)
+
     async def sign_out(self):
         """Sign Claude Code out on this handheld (Settings > Sign out, after the user confirms)."""
         await self._login_cancel()
@@ -903,6 +914,7 @@ class Plugin:
         if st["signed_in"]:
             decky.logger.warning("sign_out: still signed in (%s)", "; ".join(errors))
             return {"ok": False, "error": "Claude Code still reports being signed in. " + "; ".join(errors)[:300]}
+        await self._forget_account()
         await decky.emit("claude_auth", {"signed_in": False})
         return {"ok": True}
 

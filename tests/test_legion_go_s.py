@@ -329,6 +329,9 @@ class Update(unittest.TestCase):
 class SignOut(Update):
     def test_sign_out(self):
         p = self.main.Plugin()
+        p.usage, p.info, p.remote_url = {"unifiedWindows": {"five_hour": 0.4}}, {"account": "x"}, "https://x"
+        p.session_id, p.history, p.mode, p.model, p.theme, p.voice = None, [], "ask", "default", "claude", "voice"
+        p.ptt, p.dictate, p.chats, p.chat_meta, p.game_threads, p.mic, p.popup = "l4r4", "l4view", {}, {}, True, "auto", None
         os.makedirs(os.path.dirname(self.main.OAUTH_TOKEN_FILE), exist_ok=True)
         with open(self.main.OAUTH_TOKEN_FILE, "w") as f:
             f.write("tok")
@@ -353,7 +356,11 @@ class SignOut(Update):
         self.assertTrue(r["ok"])
         self.assertEqual(calls, [(self.main.CLAUDE, "auth", "logout")])
         self.assertFalse(os.path.exists(self.main.OAUTH_TOKEN_FILE))
-        self.assertEqual(events, [("claude_auth", {"signed_in": False})])
+        self.assertEqual(events, [("claude_usage", None), ("claude_auth", {"signed_in": False})])
+        self.assertIsNone(p.usage)
+        self.assertIsNone(p.remote_url)
+        with open(self.main.STATE_FILE) as f:
+            self.assertIsNone(json.load(f)["usage"])  # stays cleared after a reload
 
 
 class CodeDropPage(Update):
