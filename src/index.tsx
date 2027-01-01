@@ -545,9 +545,39 @@ async function continueOnPhone() {
 
 const buildReportCall = callable<[], { text?: string; path?: string; changes?: number; error?: string }>("build_report");
 
-/** Settings > Send report (v1.0.16): the performance change log, a fresh performance check and the
- *  FPS slider teaching in one report to copy and paste. Nothing is uploaded; tokens and personal
- *  details are left out. */
+/** Copy text: Steam's own clipboard call first (Game Mode), then the browser's, then the old way. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    const sys: any = (SteamClient as any)?.System;
+    if (typeof sys?.CopyToClipboard === "function") {
+      await sys.CopyToClipboard(text);
+      return true;
+    }
+  } catch { /* try the next way */ }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* try the next way */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Settings > Send report (v1.0.16): one tap builds the report (the performance change log, a fresh
+ *  performance check and the FPS slider teaching), copies it to the clipboard and saves it as a file.
+ *  Nothing is uploaded; tokens and personal details are left out. */
 async function sendReport() {
   toaster.toast({ title: "Building the report", body: "Running a performance check first. This takes a few seconds." });
   const r = await buildReportCall();
@@ -555,6 +585,11 @@ async function sendReport() {
     toaster.toast({ title: "Couldn't build the report", body: r.error ?? "Try again." });
     return;
   }
+  if (await copyText(r.text)) {
+    toaster.toast({ title: "Report copied", body: `Paste it anywhere. Also saved to ${r.path}.` });
+    return;
+  }
+  // The clipboard didn't take it: show the report with a Copy button, and the file it's saved to.
   const text = r.text;
   const Body = () => {
     const [copied, setCopied] = useState(false);
@@ -569,7 +604,7 @@ async function sendReport() {
           {text.length > 6000 ? text.slice(0, 6000) + "\n…" : text}
         </pre>
         <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px" }}>
-          <DialogButton className="cd-btn" style={primaryBtn} onClick={() => navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}>
+          <DialogButton className="cd-btn" style={primaryBtn} onClick={() => copyText(text).then((ok) => ok && setCopied(true))}>
             <Icon name="check" size={16} />
             {copied ? "Copied" : "Copy report"}
           </DialogButton>
