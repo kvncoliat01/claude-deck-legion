@@ -3,6 +3,12 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.8
+- Fixed: changing the FPS cap (and every other Steam tool) failed on newer SteamOS with "Cannot read properties of undefined (reading 'push')". Newer Steam builds no longer have the webpack global the tools looked up first; they now look it up only when it exists and fall back to Decky's own module search.
+- Claude connects to the same Steam UI tab Decky uses, when Steam shows more than one.
+- Each performance change checks that this Steam build has the control first, and errors now say what's missing in plain words, with the Quick Access Performance tab as the way to do it by hand.
+- Steam's battery, game start/stop and screenshot hooks start one by one, so one missing hook no longer turns off the others.
+
 ## v1.0.7
 - New **Make it smoother** button under Now playing. When a game feels laggy, tap it: Claude reads the game's performance settings, looks up recommended Legion Go S / SteamOS settings for that game online (in-game graphics too), and suggests a short list with where each tip came from. FPS cap, refresh rate and TDP changes still ask you first; in-game settings are listed for you to set. A TDP plugin's settings are left alone.
 

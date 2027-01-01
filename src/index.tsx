@@ -1476,13 +1476,19 @@ async function onBattery(b: { flLevel?: number; nSecondsRemaining?: number }) {
 
 function registerSteamHooks(): () => void {
   const subs: { unregister?: () => void }[] = [];
-  try {
-    subs.push(SteamClient.System.RegisterForBatteryStateChanges(onBattery));
-    subs.push(SteamClient.GameSessions.RegisterForAppLifetimeNotifications(onLifetime));
-    subs.push(SteamClient.GameSessions.RegisterForScreenshotNotification(() => setTimeout(onScreenshot, 800)));
-  } catch (e) {
-    console.warn("Claude: Steam hooks unavailable", e);
-  }
+  // Each hook on its own, so one missing on this Steam build (they differ between handhelds and
+  // Steam versions) doesn't take the others down with it.
+  const hook = (what: string, f: () => { unregister?: () => void } | undefined) => {
+    try {
+      const h = f();
+      if (h) subs.push(h);
+    } catch (e) {
+      console.warn(`Claude: Steam hook ${what} unavailable`, e);
+    }
+  };
+  hook("battery", () => SteamClient.System.RegisterForBatteryStateChanges(onBattery));
+  hook("app lifetime", () => SteamClient.GameSessions.RegisterForAppLifetimeNotifications(onLifetime));
+  hook("screenshots", () => SteamClient.GameSessions.RegisterForScreenshotNotification(() => setTimeout(onScreenshot, 800)));
   const page = patchGamePage();
   return () => {
     subs.forEach((s) => s?.unregister?.());

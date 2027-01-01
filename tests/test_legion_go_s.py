@@ -228,6 +228,62 @@ class MakeItSmoother(unittest.TestCase):
         p.send.assert_not_called()
 
 
+class SteamJsWithoutWebpack(unittest.TestCase):
+    """v1.0.7 on the Legion: every Steam tool died with "Cannot read properties of undefined
+    (reading 'push')" because newer Steam has no window.webpackChunksteamui."""
+
+    def expr(self, name, args):
+        sys.modules.setdefault("aiohttp", types.ModuleType("aiohttp"))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("steam_mcp_w", os.path.join(ROOT, "steam_mcp.py"))
+        sm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sm)
+        self.sm = sm
+        return ("(async () => {" + sm.PRELUDE + "\nconst ARGS = " + json.dumps(args) + ";\n"
+                + "const __v = await (async () => {\n" + sm.TOOLS[name]["js"] + "\n})();\n"
+                + "return JSON.stringify(__v === undefined ? null : __v);\n})()")
+
+    def run_js(self, mode, code):
+        import shutil, subprocess
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        harness = r"""
+const calls = [];
+globalThis.window = globalThis;
+globalThis.SteamClient = { System: { Perf: {} }, Apps: {} };
+const store = { msgSettingsPerApp: {}, msgLimits: {}, SetFPSLimit: (...a) => calls.push(["fps", ...a]), SetFPSLimitEnabled: (...a) => calls.push(["on", ...a]) };
+const mode = process.argv[1];
+if (mode === "global") window.SystemPerfStore = store;
+if (mode === "dfl") window.DFL = { findModuleExport: (t) => [{}, function f() {}, store].find(e => { try { return t(e); } catch { return false; } }) };
+eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify({ r: JSON.parse(r), calls })), e => console.log(JSON.stringify({ err: e.message })));
+"""
+        out = subprocess.run(["node", "-e", harness, mode], input=code, capture_output=True, text=True, timeout=20).stdout
+        return json.loads(out)
+
+    def test_fps_with_global_store(self):
+        res = self.run_js("global", self.expr("set_performance", {"fps_limit": 40}))
+        self.assertEqual(res["calls"], [["fps", False, 40], ["on", True]])
+
+    def test_fps_with_decky_ui_lookup(self):
+        res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 40}))
+        self.assertEqual(res["r"]["applied"], ["fps_limit"])
+
+    def test_readable_error_without_store(self):
+        res = self.run_js("none", self.expr("set_performance", {"fps_limit": 40}))
+        self.assertIn("Performance tab", res["err"])
+        res = self.run_js("none", self.expr("running_games", {}))
+        self.assertEqual(res["r"], [])
+
+    def test_friendly_error_and_tab(self):
+        self.expr("running_games", {})
+        msg = self.sm.friendly_error("TypeError: Cannot read properties of undefined (reading 'push')\n    at <anonymous>:2:58")
+        self.assertIn("This Steam version", msg)
+        self.assertNotIn("<anonymous>", msg)
+        tabs = [{"title": "SharedJSContext", "url": "about:blank", "webSocketDebuggerUrl": "a"},
+                {"title": "SharedJSContext", "url": "https://steamloopback.host/routes/library", "webSocketDebuggerUrl": "b"}]
+        self.assertEqual(self.sm.pick_tab(tabs), "b")
+
+
 class Battery(unittest.TestCase):
     def test_finds_system_battery(self):
         tmp = tempfile.mkdtemp()

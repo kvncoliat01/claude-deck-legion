@@ -6,6 +6,7 @@ CEF remote debugger on localhost:8080 (the same channel Decky Loader uses).
 """
 import asyncio
 import json
+import re
 import os
 import sys
 import time
@@ -22,20 +23,61 @@ BACKUPS_DIR = os.path.expanduser("~/.local/share/claude-deck/backups")
 KEEP_BACKUPS = 10
 
 PRELUDE = r"""
-const __req = (() => { let r; window.webpackChunksteamui.push([[Symbol()], {}, x => { r = x; }]); return r; })();
-const findModule = (src) => { const id = Object.keys(__req.m).find(i => __req.m[i].toString().includes(src)); return id ? __req(id) : null; };
+// Steam's own modules. Older Steam builds bundle the UI with webpack (window.webpackChunksteamui);
+// newer ones, like recent SteamOS on the Legion Go S, load ES modules and have no webpack global,
+// so that lookup must never run eagerly or crash a tool. Decky's @decky/ui (window.DFL) can search
+// either kind, so it is the fallback.
+let __req;
+const webpackReq = () => {
+  if (__req !== undefined) return __req;
+  __req = null;
+  try {
+    const chunk = window.webpackChunksteamui;
+    if (chunk && typeof chunk.push === "function") chunk.push([[Symbol()], {}, x => { __req = x; }]);
+  } catch (e) { __req = null; }
+  return __req;
+};
+const findModule = (src) => {
+  const r = webpackReq();
+  if (r && r.m) {
+    const id = Object.keys(r.m).find(i => { try { return r.m[i].toString().includes(src); } catch { return false; } });
+    if (id) return r(id);
+  }
+  return null;
+};
+// An exported function or object whose source mentions `src`, through webpack or @decky/ui.
+const findExport = (test) => {
+  const dfl = window.DFL;
+  try {
+    if (dfl && typeof dfl.findModuleExport === "function") { const e = dfl.findModuleExport(test); if (e) return e; }
+  } catch {}
+  const r = webpackReq();
+  if (r && r.m) {
+    for (const id of Object.keys(r.m)) {
+      let m; try { m = r(id); } catch { continue; }
+      for (const e of Object.values(m || {})) { try { if (test(e)) return e; } catch {} }
+    }
+  }
+  return null;
+};
+const srcHas = (e, text) => typeof e === "function" && e.toString().includes(text);
 const perfStore = () => {
   if (window.SystemPerfStore) return window.SystemPerfStore;
   const m = findModule("window.SystemPerfStore=");
-  const c = m && Object.values(m).find(v => typeof v === "function" && v.Get);
-  return c ? c.Get() : null;
+  let c = m && Object.values(m).find(v => typeof v === "function" && v.Get);
+  if (!c) c = findExport(e => typeof e === "function" && typeof e.Get === "function" && (srcHas(e, "SetFPSLimit") || srcHas(e, "msgSettingsPerApp")));
+  if (c) { try { return c.Get(); } catch {} }
+  return findExport(e => e && typeof e === "object" && "msgSettingsPerApp" in e && typeof e.SetFPSLimit === "function");
 };
 const setSetting = (key, value) => {
   const m = findModule("SteamClient.Settings.SetSetting(");
-  const f = m && Object.values(m).find(x => typeof x === "function" && x.toString().includes("SetSetting("));
-  if (!f) throw new Error("Steam setting writer not found");
+  let f = m && Object.values(m).find(x => typeof x === "function" && x.toString().includes("SetSetting("));
+  if (!f) f = findExport(e => srcHas(e, "SteamClient.Settings.SetSetting(") && e.length >= 2);
+  if (!f) throw new Error("This Steam version doesn't expose its settings writer, so this setting can't be changed from here");
   return f(key, value);
 };
+const steamSettings = () => (window.settingsStore && window.settingsStore.settings) || {};
+const runningApps = () => (window.SteamUIStore && window.SteamUIStore.RunningApps) || [];
 const SHORTCUT = 1073741824;
 const appOverview = (id) => {
   const o = appStore.GetAppOverviewByAppID(Number(id));
@@ -138,7 +180,7 @@ return { total: apps.length, games: apps.slice(0, ARGS.limit || 50).map(a => ({
         "js": r"""
 const o = appOverview(ARGS.appid);
 const d = await appDetails(o.appid);
-const running = (SteamUIStore.RunningApps || []).some(a => a.appid === o.appid);
+const running = runningApps().some(a => a.appid === o.appid);
 return { appid: o.appid, name: o.display_name, non_steam: o.app_type === SHORTCUT, installed: o.installed, running,
          compat_data_path: `~/.steam/steam/steamapps/compatdata/${o.appid}/pfx`, details: plain(d) };
 """,
@@ -196,15 +238,17 @@ return { stopping: o.display_name };
     "running_games": {
         "description": "List currently running games.",
         "schema": {},
-        "js": "return (SteamUIStore.RunningApps || []).map(a => ({ appid: a.appid, name: a.display_name }));",
+        "js": "return runningApps().map(a => ({ appid: a.appid, name: a.display_name }));",
     },
     "get_performance": {
         "description": "Read Game Mode performance settings: FPS limit, refresh rate, TDP, per-game profile, overlay level, limits.",
         "schema": {},
         "js": r"""
 const p = perfStore();
-const s = settingsStore.settings || {};
-return { perf_api_available: !!SteamClient.System.Perf, current_game_id: p?.nCurrentGameID,
+const s = steamSettings();
+return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) && !!p,
+         ...(p ? {} : { note: "Steam's performance settings weren't found on this Steam version; the Quick Access Performance tab still works" }),
+         current_game_id: p?.nCurrentGameID,
          per_app: p?.msgSettingsPerApp, global: p?.msgSettingsGlobal, limits: p?.msgLimits, state: p?.msgState,
          tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
@@ -241,15 +285,20 @@ const range = (v, lo, hi, what, unit) => {
 if (ARGS.refresh_hz != null) range(ARGS.refresh_hz, lim.display_refresh_manual_hz_min, lim.display_refresh_manual_hz_max, "Refresh rate", " Hz");
 if (ARGS.tdp_watts != null) range(ARGS.tdp_watts, lim.tdp_limit_min, lim.tdp_limit_max, "TDP", " W");
 const needsPerf = ["fps_limit", "refresh_hz", "per_game_profile", "perf_overlay_level"].some(k => ARGS[k] != null);
-if (needsPerf && (!SteamClient.System.Perf || !p)) throw new Error("Steam performance API unavailable (only works in Game Mode)");
-if (ARGS.per_game_profile != null) { p.SetGameSpecificProfileEnabled(ARGS.per_game_profile); done.push("per_game_profile"); await sleep(300); }
+if (needsPerf && !(SteamClient.System && SteamClient.System.Perf)) throw new Error("Steam's performance controls are only available in Game Mode");
+if (needsPerf && !p) throw new Error("Steam's performance settings weren't found on this Steam version. Set it in the Quick Access menu's Performance tab instead");
+const call = (name, ...a) => {
+  if (typeof p[name] !== "function") throw new Error(`This Steam version has no ${name}, so it can't be changed from here. Use the Quick Access menu's Performance tab`);
+  return p[name](...a);
+};
+if (ARGS.per_game_profile != null) { call("SetGameSpecificProfileEnabled", ARGS.per_game_profile); done.push("per_game_profile"); await sleep(300); }
 if (ARGS.fps_limit != null) {
-  if (ARGS.fps_limit > 0) { p.SetFPSLimit(false, ARGS.fps_limit); p.SetFPSLimitEnabled(true); }
-  else p.SetFPSLimitEnabled(false);
+  if (ARGS.fps_limit > 0) { call("SetFPSLimit", false, ARGS.fps_limit); call("SetFPSLimitEnabled", true); }
+  else call("SetFPSLimitEnabled", false);
   done.push("fps_limit");
 }
-if (ARGS.refresh_hz != null) { p.SetDisplayRefreshRateManualHz(false, ARGS.refresh_hz); done.push("refresh_hz"); }
-if (ARGS.perf_overlay_level != null) { p.SetPerfOverlayLevel(ARGS.perf_overlay_level); done.push("perf_overlay_level"); }
+if (ARGS.refresh_hz != null) { call("SetDisplayRefreshRateManualHz", false, ARGS.refresh_hz); done.push("refresh_hz"); }
+if (ARGS.perf_overlay_level != null) { call("SetPerfOverlayLevel", ARGS.perf_overlay_level); done.push("perf_overlay_level"); }
 if (ARGS.tdp_watts != null) {
   if (p && typeof p.SetTDPLimitEnabled === "function" && typeof p.SetTDPLimit === "function") {
     // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
@@ -263,12 +312,36 @@ if (ARGS.tdp_watts != null) {
   }
 }
 await sleep(500);
-const s = settingsStore.settings || {};
+const s = steamSettings();
 return { applied: done, per_app: p?.msgSettingsPerApp, limits: p?.msgLimits,
          tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
     },
 }
+
+
+# Tab names Steam uses for its shared UI context, as Decky Loader lists them (injector.py). Newer
+# Steam builds can show more than one; the one that runs the Game Mode UI loads from steamloopback.
+SHARED_CTX_NAMES = ("SharedJSContext", "Steam Shared Context presented by Valve\u2122", "Steam", "SP")
+
+
+def pick_tab(tabs):
+    named = [t for t in tabs if t.get("title") in SHARED_CTX_NAMES and t.get("webSocketDebuggerUrl")]
+    ui = [t for t in named if "steamloopback.host/routes/" in t.get("url", "") or "steamloopback.host/index.html" in t.get("url", "")]
+    for t in ui + [t for t in named if t.get("title") == "SharedJSContext"] + named:
+        return t["webSocketDebuggerUrl"]
+    return None
+
+
+def friendly_error(text):
+    """Steam's raw JS errors ("Cannot read properties of undefined (reading 'push')") mean nothing to
+    the user; say that this Steam version lacks what the tool needs, and keep the detail."""
+    text = str(text or "").strip()
+    if re.search(r"Cannot read propert|is not a function|is undefined|is not defined|undefined is not", text):
+        first = text.splitlines()[0]
+        return (f"This Steam version doesn't have what this tool expects ({first}). "
+                "The Quick Access menu can still change it by hand.")
+    return text
 
 
 async def cdp_eval(body, args):
@@ -283,7 +356,7 @@ async def cdp_eval(body, args):
             tabs = await (await s.get(CDP_LIST)).json()
         except aiohttp.ClientError as e:
             raise RuntimeError(f"Steam's debugger at :8080 is not reachable ({e}). Is Steam running?")
-        url = next((t["webSocketDebuggerUrl"] for t in tabs if t.get("title") == "SharedJSContext"), None)
+        url = pick_tab(tabs)
         if not url:
             raise RuntimeError("Steam's SharedJSContext was not found")
         async with s.ws_connect(url, max_msg_size=0) as ws:
@@ -298,7 +371,7 @@ async def cdp_eval(body, args):
                 r = d["result"]
                 if "exceptionDetails" in r:
                     ex = r["exceptionDetails"]
-                    raise RuntimeError(ex.get("exception", {}).get("description") or ex.get("text"))
+                    raise RuntimeError(friendly_error(ex.get("exception", {}).get("description") or ex.get("text")))
                 return r["result"].get("value")
     raise RuntimeError("No response from Steam")
 
