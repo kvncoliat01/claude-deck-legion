@@ -119,6 +119,7 @@ const micStart = callable<[], { ok?: boolean; error?: string }>("mic_start");
 const micStop = callable<[], { text?: string; error?: string }>("mic_stop");
 const stop = callable<[], boolean>("stop");
 const smootherCall = callable<[context: Record<string, string>], boolean>("smoother");
+const perfCheckCall = callable<[context: Record<string, string>], boolean>("perf_check");
 const newChat = callable<[], boolean>("new_chat");
 
 const CHAT_ROUTE = "/claude-chat";
@@ -1969,6 +1970,10 @@ function Panel() {
           <SignOutRow />
           {!out && (
           <Focusable style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={() => perfCheckCall(deckContext())} disabled={running}>
+              <Icon name="gauge" size={16} />
+              <span style={{ flex: 1, textAlign: "left" }}>Performance check</span>
+            </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>{remoteUrl ? "Linked to phone" : "Continue on phone"}</span>

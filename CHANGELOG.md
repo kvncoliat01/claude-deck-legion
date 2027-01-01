@@ -3,6 +3,10 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.10
+- Fixed: an FPS cap set by Claude could show as done while the Quick Access menu and the game kept the old cap (seen on the Legion Go S). Newer Steam builds run several UI contexts with the same name, each with its own copy of the performance settings; Claude could write to one the Quick Access menu doesn't use. Steam tools now run in the context where Decky and the Quick Access menu run, so a change is made, and read back, where the menu reads it.
+- New **Performance check** button in Settings (and a read-only `perf_check` tool): Claude lists what each Steam UI context shows for the running game's performance profile, global settings, limits and the store's methods, and saves it to `~/.local/share/claude-deck/perf-check.json`. Use it when a setting doesn't stick.
+
 ## v1.0.9
 - Fixed: changing the FPS cap could say it worked while the game kept its old cap (seen on the Legion Go S at 50 FPS). Every FPS cap, refresh rate and TDP change is now read back from Steam, and Claude only says it worked when Steam shows the new value; otherwise it says plainly that it didn't take and what Steam still shows.
 - When Steam's usual call doesn't take, the other form of it is tried once.

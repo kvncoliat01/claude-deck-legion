@@ -113,6 +113,10 @@ Claude has real tools on your Legion Go S, not just a chat window:
 game's performance settings, looks up recommended Legion Go S settings for it online, and gives you a
 short list: what it can change for you (each with an approval card) and what to set in the game's menu.
 
+**Performance check.** If a performance setting doesn't stick, tap Performance check in Settings.
+Claude shows what Steam reports for the running game's profile and saves it to
+`~/.local/share/claude-deck/perf-check.json`, so the problem can be looked into.
+
 **Performance changes ask first.** Changing the TDP, FPS cap or refresh rate always shows an approval
 card (outside Full trust). If a TDP plugin like SimpleDeckyTDP or PowerTools is installed, Claude reads
 what it has set for the game and tells you, and leaves it alone: you change it in that plugin's panel.

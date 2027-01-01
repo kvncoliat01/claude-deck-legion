@@ -58,7 +58,7 @@ VOICE_HINT = ("voice. Your reply will be read aloud, so answer in one to three s
 SAFE_TOOLS = [
     "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Task", "Agent",
     "mcp__steam__list_games", "mcp__steam__game_info", "mcp__steam__running_games",
-    "mcp__steam__get_performance", "mcp__steam__tdp_plugins", "mcp__steam__list_compat_tools",
+    "mcp__steam__get_performance", "mcp__steam__tdp_plugins", "mcp__steam__perf_check", "mcp__steam__list_compat_tools",
     "mcp__steam__set_compat_tool", "mcp__steam__set_launch_options", "mcp__steam__launch_game",
     "mcp__steam__screenshot", "mcp__steam__sign_in", "mcp__steam__backup_saves", "mcp__steam__list_backups",
     "Bash(flatpak list*)", "Bash(flatpak info*)", "Bash(flatpak search*)", "Bash(df *)", "Bash(free*)",
@@ -180,6 +180,8 @@ def _pretty_tool(name):
     return name.replace("mcp__steam__", "steam.")
 
 
+PERF_CHECK_PROMPT = ("Run a performance check: call the perf_check tool and show me its whole output in one code "
+                     "block, then say in one line where it was saved. Don't change anything.")
 SMOOTHER_PROMPT = "Make it smoother"
 SMOOTHER_TASK = (
     "The user tapped Make it smoother: the running game feels laggy or choppy. 1. Read the current "
@@ -644,6 +646,11 @@ class Plugin:
             decky.logger.exception("send failed")
             await self._push("error", f"Couldn't reach Claude: {_clip(e, 400)}")
         return True
+
+    async def perf_check(self, context=None):
+        """Settings > Performance check: Claude runs the read-only perf_check tool and shows its output,
+        so performance settings that don't stick can be looked into."""
+        return await self.send(PERF_CHECK_PROMPT, context)
 
     async def smoother(self, context=None):
         """The "Make it smoother" button: Claude looks at the running game's performance, looks up

@@ -296,6 +296,33 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         res = self.run_js("none", self.expr("running_games", {}))
         self.assertEqual(res["r"], [])
 
+    def test_perf_check_js(self):
+        self.expr("running_games", {})
+        code = ("(async () => {" + self.sm.PRELUDE + "\nconst ARGS = {};\nconst __v = await (async () => {\n"
+                + self.sm.PERF_CHECK_JS + "\n})();\nreturn JSON.stringify(__v);\n})()")
+        res = self.run_js("global", code)["r"]
+        self.assertEqual(res["store_via"], "window.SystemPerfStore")
+        self.assertIn("SetFPSLimit(2)", res["store"]["methods"])
+        self.assertEqual(res["store"]["per_app"]["fps_limit"], 50)
+
+    def test_tools_run_where_decky_runs(self):
+        # Two tabs share the name; only the second has Decky (and the Quick Access menu).
+        import asyncio
+        self.expr("running_games", {})
+        sm = self.sm
+        tabs = [{"title": "SharedJSContext", "url": "https://steamloopback.host/routes/", "webSocketDebuggerUrl": "a"},
+                {"title": "SharedJSContext", "url": "https://steamloopback.host/index.html", "webSocketDebuggerUrl": "b"}]
+        async def fake(s, url, expr):
+            return url == "b"
+        with mock.patch.object(sm, "_evaluate", fake):
+            sm._ui_tab = None
+            self.assertEqual(asyncio.run(sm.ui_tab(None, tabs)), "b")
+        async def none(s, url, expr):
+            return False
+        with mock.patch.object(sm, "_evaluate", none):
+            sm._ui_tab = None
+            self.assertEqual(asyncio.run(sm.ui_tab(None, tabs)), "a")
+
     def test_friendly_error_and_tab(self):
         self.expr("running_games", {})
         msg = self.sm.friendly_error("TypeError: Cannot read properties of undefined (reading 'push')\n    at <anonymous>:2:58")

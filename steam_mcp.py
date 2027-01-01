@@ -260,6 +260,14 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
         "schema": {"appid": {"type": "integer", "description": "Game appid; omit for the running game"}},
         "js": "",
     },
+    "perf_check": {
+        "description": "Read-only diagnostic for performance settings that don't stick: for each of Steam's UI "
+                       "contexts, shows whether Decky runs there, how the performance store was found, its methods, "
+                       "the running game's active profile (per_app), global settings and limits. Saved to "
+                       "~/.local/share/claude-deck/perf-check.json. Show the user the whole output when they ask for it.",
+        "schema": {},
+        "js": None,
+    },
     "set_performance": {
         "description": "Change Game Mode performance settings. Omit a field to leave it unchanged. "
                        "fps_limit/refresh_hz apply to the current game's profile (or global profile). Every change is read back "
@@ -388,12 +396,29 @@ return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enable
 SHARED_CTX_NAMES = ("SharedJSContext", "Steam Shared Context presented by Valve\u2122", "Steam", "SP")
 
 
-def pick_tab(tabs):
+def candidate_tabs(tabs):
+    """Steam's shared UI tabs, best first: Game Mode's own UI page (steamloopback), then the rest."""
     named = [t for t in tabs if t.get("title") in SHARED_CTX_NAMES and t.get("webSocketDebuggerUrl")]
     ui = [t for t in named if "steamloopback.host/routes/" in t.get("url", "") or "steamloopback.host/index.html" in t.get("url", "")]
+    seen, out = set(), []
     for t in ui + [t for t in named if t.get("title") == "SharedJSContext"] + named:
-        return t["webSocketDebuggerUrl"]
-    return None
+        if t["webSocketDebuggerUrl"] not in seen:
+            seen.add(t["webSocketDebuggerUrl"])
+            out.append(t)
+    return out
+
+
+def pick_tab(tabs):
+    c = candidate_tabs(tabs)
+    return c[0]["webSocketDebuggerUrl"] if c else None
+
+
+# The Quick Access menu, and Decky with it, runs in one of Steam's JS contexts. Newer Steam builds can
+# have several with the same name, each with its own copy of the performance store: writing to the
+# wrong copy changes nothing on screen while reading it back looks fine (v1.0.9 on the Legion Go S).
+# So tools run in the context where Decky itself is loaded.
+PROBE = "!!(window.DeckyPluginLoader || window.DFL) && typeof SteamClient !== 'undefined'"
+_ui_tab = None
 
 
 def friendly_error(text):
@@ -407,36 +432,131 @@ def friendly_error(text):
     return text
 
 
-async def cdp_eval(body, args):
-    expr = (
+async def _evaluate(s, url, expr):
+    async with s.ws_connect(url, max_msg_size=0) as ws:
+        await ws.send_json({"id": 1, "method": "Runtime.evaluate", "params": {
+            "expression": expr, "awaitPromise": True, "returnByValue": True}})
+        async for msg in ws:
+            d = json.loads(msg.data)
+            if d.get("id") != 1:
+                continue
+            if "error" in d:
+                raise RuntimeError(d["error"].get("message"))
+            r = d["result"]
+            if "exceptionDetails" in r:
+                ex = r["exceptionDetails"]
+                raise RuntimeError(friendly_error(ex.get("exception", {}).get("description") or ex.get("text")))
+            return r["result"].get("value")
+    raise RuntimeError("No response from Steam")
+
+
+async def _tabs(s):
+    try:
+        return await (await s.get(CDP_LIST)).json()
+    except aiohttp.ClientError as e:
+        raise RuntimeError(f"Steam's debugger at :8080 is not reachable ({e}). Is Steam running?")
+
+
+async def ui_tab(s, tabs):
+    """The tab where Decky (and the Quick Access menu) runs; cached until Steam restarts."""
+    global _ui_tab
+    cands = candidate_tabs(tabs)
+    urls = [t["webSocketDebuggerUrl"] for t in cands]
+    if _ui_tab in urls:
+        return _ui_tab
+    for url in urls:
+        try:
+            if await asyncio.wait_for(_evaluate(s, url, PROBE), 5):
+                _ui_tab = url
+                return url
+        except Exception:
+            continue
+    return urls[0] if urls else None
+
+
+def _expression(body, args):
+    return (
         "(async () => {" + PRELUDE + "\nconst ARGS = " + json.dumps(args) + ";\n"
         + "const __v = await (async () => {\n" + body + "\n})();\n"
         + "return JSON.stringify(__v === undefined ? null : __v, (k, x) => typeof x === 'bigint' ? String(x) : x);\n})()"
     )
+
+
+
+async def cdp_eval(body, args):
+    global _ui_tab
     timeout = aiohttp.ClientTimeout(total=45)
     async with aiohttp.ClientSession(timeout=timeout) as s:
-        try:
-            tabs = await (await s.get(CDP_LIST)).json()
-        except aiohttp.ClientError as e:
-            raise RuntimeError(f"Steam's debugger at :8080 is not reachable ({e}). Is Steam running?")
-        url = pick_tab(tabs)
+        url = await ui_tab(s, await _tabs(s))
         if not url:
             raise RuntimeError("Steam's SharedJSContext was not found")
-        async with s.ws_connect(url, max_msg_size=0) as ws:
-            await ws.send_json({"id": 1, "method": "Runtime.evaluate", "params": {
-                "expression": expr, "awaitPromise": True, "returnByValue": True}})
-            async for msg in ws:
-                d = json.loads(msg.data)
-                if d.get("id") != 1:
-                    continue
-                if "error" in d:
-                    raise RuntimeError(d["error"].get("message"))
-                r = d["result"]
-                if "exceptionDetails" in r:
-                    ex = r["exceptionDetails"]
-                    raise RuntimeError(friendly_error(ex.get("exception", {}).get("description") or ex.get("text")))
-                return r["result"].get("value")
-    raise RuntimeError("No response from Steam")
+        try:
+            return await _evaluate(s, url, _expression(body, args))
+        except aiohttp.ClientError:
+            _ui_tab = None
+            raise
+
+
+PERF_CHECK_JS = r"""
+const clone = (x, depth = 0) => {
+  if (x == null || depth > 3) return x ?? null;
+  try { if (typeof x.toObject === "function") return x.toObject(); } catch {}
+  if (typeof x !== "object") return typeof x === "function" ? undefined : x;
+  if (Array.isArray(x)) return x.slice(0, 40).map(v => clone(v, depth + 1));
+  const o = {};
+  for (const k of Object.keys(x).slice(0, 80)) { try { const v = x[k]; if (typeof v !== "function") o[k] = clone(v, depth + 1); } catch {} }
+  return o;
+};
+const out = { title: typeof document !== "undefined" ? document.title : null, href: typeof location !== "undefined" ? String(location.href).slice(0, 120) : null, decky: !!window.DeckyPluginLoader, dfl: !!window.DFL,
+  webpack: !!window.webpackChunksteamui, global_store: !!window.SystemPerfStore,
+  perf_api: Object.keys((SteamClient.System && SteamClient.System.Perf) || {}),
+  running: runningApps().map(a => ({ appid: a.appid, name: a.display_name })) };
+let p = null;
+try { p = perfStore(); out.store_via = window.SystemPerfStore ? "window.SystemPerfStore" : (p ? "module lookup" : "not found"); } catch (e) { out.store_error = String(e); }
+if (p) {
+  const names = new Set(Object.keys(p));
+  for (let o = Object.getPrototypeOf(p); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach(n => names.add(n));
+  const methods = [], fields = {};
+  for (const n of [...names].sort()) {
+    let v; try { v = p[n]; } catch { continue; }
+    if (typeof v === "function") { if (n !== "constructor") methods.push(n + "(" + v.length + ")"); }
+    else if (!n.startsWith("msg")) fields[n] = clone(v, 2);
+  }
+  out.store = { methods, fields, per_app: clone(p.msgSettingsPerApp), global: clone(p.msgSettingsGlobal),
+                limits: clone(p.msgLimits), state: clone(p.msgState) };
+  try { const src = String(p.SetFPSLimit || ""); out.store.set_fps_limit_source = src.slice(0, 400); } catch {}
+}
+try { const st = steamSettings(); out.settings = { steamos_tdp_limit_enabled: st.steamos_tdp_limit_enabled, steamos_tdp_limit: st.steamos_tdp_limit }; } catch {}
+return out;
+"""
+PERF_CHECK_FILE = os.path.expanduser("~/.local/share/claude-deck/perf-check.json")
+
+
+async def perf_check():
+    """Read-only: what every Steam UI context shows about performance settings. Saved to a file."""
+    timeout = aiohttp.ClientTimeout(total=60)
+    report = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "device": deck_tools.device_name(), "contexts": []}
+    async with aiohttp.ClientSession(timeout=timeout) as s:
+        tabs = await _tabs(s)
+        chosen = await ui_tab(s, tabs)
+        report["all_tabs"] = [{"title": t.get("title"), "url": str(t.get("url", ""))[:100]} for t in tabs][:20]
+        for t in candidate_tabs(tabs):
+            entry = {"tab": t.get("title"), "used_by_claude": t["webSocketDebuggerUrl"] == chosen}
+            try:
+                entry.update(json.loads(await asyncio.wait_for(_evaluate(s, t["webSocketDebuggerUrl"],
+                                                                         _expression(PERF_CHECK_JS, {})), 10) or "{}"))
+            except Exception as e:
+                entry["error"] = _clip_text(e)
+            report["contexts"].append(entry)
+    os.makedirs(os.path.dirname(PERF_CHECK_FILE), exist_ok=True)
+    with open(PERF_CHECK_FILE, "w") as f:
+        json.dump(report, f, indent=1, default=str)
+    return report
+
+
+def _clip_text(e, n=300):
+    t = str(e)
+    return t if len(t) <= n else t[:n] + "..."
 
 
 def tool_list():
@@ -555,6 +675,12 @@ def call_tool(name, args):
             return json.dumps(fn()), False
         except Exception as e:
             return f"{type(e).__name__}: {e}", True
+    if name == "perf_check":
+        try:
+            r = asyncio.run(perf_check())
+            return json.dumps(r, default=str)[:MAX_OUTPUT], False
+        except Exception as e:
+            return f"Performance check failed: {_clip_text(e)}", True
     if name == "screenshot":
         try:
             return json.dumps({"path": asyncio.run(take_screenshot())}), False
