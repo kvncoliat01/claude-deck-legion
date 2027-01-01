@@ -5,6 +5,7 @@ Plain stdlib (no decky import) so the MCP server can use it too.
 import asyncio
 import glob
 import os
+import re
 import shutil
 import time
 
@@ -56,6 +57,34 @@ def game_mode():
 
 
 # --- screenshots -------------------------------------------------------------------
+
+def _xprop(*args, timeout=5):
+    import subprocess
+    env = clean_env() | {"DISPLAY": ":0"}
+    return subprocess.run(["xprop", "-root", *args], env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def gamescope_fps_limit():
+    """gamescope's frame limiter for the game (the GAMESCOPE_FPS_LIMIT root property): the FPS cap
+    the game actually gets. 0 = no cap. None when gamescope isn't reachable (not in Game Mode)."""
+    if not game_mode():
+        return None
+    try:
+        r = _xprop("GAMESCOPE_FPS_LIMIT")
+    except (OSError, ValueError):
+        return None
+    m = re.search(r"=\s*(\d+)", r.stdout or "")
+    if m:
+        return int(m.group(1))
+    return 0 if r.returncode == 0 and "not found" in (r.stdout + r.stderr) else None
+
+
+def set_gamescope_fps_limit(fps):
+    r = _xprop("-f", "GAMESCOPE_FPS_LIMIT", "32c", "-set", "GAMESCOPE_FPS_LIMIT", str(int(fps)))
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or "xprop failed").strip()[:200])
+    time.sleep(0.2)
+
 
 async def screenshot():
     """Capture the screen to a PNG and return its path."""

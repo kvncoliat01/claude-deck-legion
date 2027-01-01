@@ -9,6 +9,8 @@ support. Downloads are in the [updates folder](updates/).
   - **Listening** or **Dictating** (filled and pulsing): talk now, let go to send.
   - **Sending** (blinking): Claude got it and is working on it.
 - If this Steam version can't draw over the game, a short notification with the mic shows instead.
+- Fixed: the FPS cap could read as "already set" from Steam's settings while the game kept another cap (seen on the Legion Go S: Steam said 60, the game stayed at 57). The cap the game gets is gamescope's own frame limiter (Game Mode's compositor), so Claude now also sets that limiter and reads it back, and it decides whether the change worked and whether it was already set. Steam's settings are still updated the way the Quick Access menu does it.
+- get_performance and the Performance check now show gamescope's frame limiter next to Steam's setting.
 
 ## v1.0.12
 - Version bump only: the same code as v1.0.11, released as v1.0.12.

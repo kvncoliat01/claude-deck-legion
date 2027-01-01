@@ -375,6 +375,72 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertEqual(self.sm.pick_tab(tabs), "b")
 
 
+class GamescopeFpsCap(unittest.TestCase):
+    """v1.0.12 on the Legion: Steam's store said 60 was "already set" while the game stayed at 57.
+    The cap the game gets is gamescope's limiter, so that decides."""
+
+    def sm(self):
+        sys.modules.setdefault("aiohttp", types.ModuleType("aiohttp"))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("steam_mcp_g", os.path.join(ROOT, "steam_mcp.py"))
+        sm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sm)
+        return sm
+
+    def run_with(self, gs_values, store='{"applied": ["fps_limit (already set)"]}', store_raises=None, fps=60):
+        sm = self.sm()
+        vals = list(gs_values)
+        set_calls = []
+        async def cdp(body, args):
+            if store_raises:
+                raise RuntimeError(store_raises)
+            self.assertTrue(args.get("_fps_soft"))
+            return store
+        with mock.patch.object(sm, "cdp_eval", cdp), \
+                mock.patch.object(sm.deck_tools, "gamescope_fps_limit", lambda: vals.pop(0) if vals else None), \
+                mock.patch.object(sm.deck_tools, "set_gamescope_fps_limit", lambda v: set_calls.append(v)):
+            text, err = sm.call_tool("set_performance", {"fps_limit": fps})
+        return text, err, set_calls
+
+    def test_gamescope_decides(self):
+        text, err, calls = self.run_with([57, 60])
+        self.assertFalse(err)
+        r = json.loads(text)
+        self.assertEqual((r["gamescope_before"], r["gamescope_fps_limit"], r["already_set"]), (57, 60, False))
+        self.assertEqual(calls, [60])
+
+    def test_gamescope_still_old(self):
+        text, err, _ = self.run_with([57, 57])
+        self.assertTrue(err)
+        self.assertIn("still shows 57 FPS", text)
+
+    def test_store_unconfirmed_but_gamescope_took_it(self):
+        text, err, _ = self.run_with([57, 45], store_raises=None,
+                                     store='{"applied": [], "steam_store_note": "fps_limit: Steam didn\'t confirm"}', fps=45)
+        self.assertFalse(err)
+        self.assertEqual(json.loads(text)["gamescope_fps_limit"], 45)
+
+    def test_no_gamescope_uses_steam(self):
+        text, err, _ = self.run_with([None, None], store_raises="Steam didn't take the change (fps_limit: ...)")
+        self.assertTrue(err)
+        self.assertIn("didn't take", text)
+
+    def test_bad_cap_stops_before_gamescope(self):
+        text, err, calls = self.run_with([50, 50], store_raises="40 FPS isn't a cap Steam offers. It offers 15, 30, 60 FPS", fps=40)
+        self.assertTrue(err)
+        self.assertEqual(calls, [])
+
+    def test_xprop_parsing(self):
+        r = mock.Mock(stdout="GAMESCOPE_FPS_LIMIT(CARDINAL) = 57\n", stderr="", returncode=0)
+        with mock.patch.object(dt, "game_mode", lambda: True), mock.patch.object(dt, "_xprop", lambda *a, **k: r):
+            self.assertEqual(dt.gamescope_fps_limit(), 57)
+        r2 = mock.Mock(stdout="GAMESCOPE_FPS_LIMIT:  not found.\n", stderr="", returncode=0)
+        with mock.patch.object(dt, "game_mode", lambda: True), mock.patch.object(dt, "_xprop", lambda *a, **k: r2):
+            self.assertEqual(dt.gamescope_fps_limit(), 0)
+        with mock.patch.object(dt, "game_mode", lambda: False):
+            self.assertIsNone(dt.gamescope_fps_limit())
+
+
 class MicBadgeEvents(unittest.TestCase):
     """v1.0.13: the mic badge shows "Ready" the moment the combo is pressed, then "Listening"."""
 

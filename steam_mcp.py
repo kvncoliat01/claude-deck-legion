@@ -291,7 +291,7 @@ const fresh = () => perfStore() || p;
 const perApp = () => (fresh() && fresh().msgSettingsPerApp) || {};
 const limits = () => (fresh() && fresh().msgLimits) || {};
 const list = (x) => { try { return Array.from(x || []).map(Number).filter(n => !isNaN(n)); } catch { return []; } };
-const done = [], failed = [];
+const done = [], failed = [], soft = [];
 const range = (v, lo, hi, what, unit) => {
   if (v > 0 && lo != null && hi != null && hi > 0 && (v < lo || v > hi))
     throw new Error(`${what} ${v}${unit} is outside this handheld's range (${lo}-${hi}${unit})`);
@@ -362,7 +362,7 @@ const apply = async (what, variants, check, describe) => {
     if (check(perApp())) unconfirmed = true;
   }
   const now = perApp();
-  failed.push(`${what}: ${unconfirmed ? "Steam's settings copy changed, but Steam didn't confirm applying it" : "Steam still shows " + describe(now)}`);
+  (ARGS._fps_soft && what === "fps_limit" ? soft : failed).push(`${what}: ${unconfirmed ? "Steam's settings copy changed, but Steam didn't confirm applying it" : "Steam still shows " + describe(now)}`);
   return false;
 };
 if (ARGS.per_game_profile != null) {
@@ -440,7 +440,7 @@ if (failed.length) {
 }
 return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enabled ? pa.fps_limit : 0, refresh_hz: pa.display_refresh_manual_hz,
          tdp_watts: pa.is_tdp_limit_enabled ? pa.tdp_limit : null, per_game_profile: pa.is_game_perf_profile_enabled },
-         routes, confirmed_by_steam: canConfirm, steam_updates_seen: notices,
+         routes, steam_store_note: soft.length ? soft.join("; ") : undefined, confirmed_by_steam: canConfirm, steam_updates_seen: notices,
          profile: { current_game_id: stateMsg.current_game_id ?? fresh()?.nCurrentGameID, active_profile_game_id: stateMsg.active_profile_game_id ?? fresh()?.nActiveProfileGameID },
          vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit };
 """,
@@ -605,6 +605,10 @@ async def perf_check():
             except Exception as e:
                 entry["error"] = _clip_text(e)
             report["contexts"].append(entry)
+    try:
+        report["gamescope"] = {"fps_limit_property": deck_tools.gamescope_fps_limit(), "game_mode": deck_tools.game_mode()}
+    except Exception as e:
+        report["gamescope"] = {"error": _clip_text(e)}
     os.makedirs(os.path.dirname(PERF_CHECK_FILE), exist_ok=True)
     with open(PERF_CHECK_FILE, "w") as f:
         json.dump(report, f, indent=1, default=str)
@@ -759,7 +763,22 @@ def call_tool(name, args):
                         f"({boss.get('source', 'its own settings')}: {boss.get('tdp_watts', 'unknown')} W), so Steam's TDP "
                         f"setting would be overridden. Tell the user what {boss['name']} has set, and that they can change "
                         f"it in {boss['name']}'s panel in Quick Access. FPS cap and refresh rate can still be set here."), True
-        if name == "get_performance" and plugins:
+        if name == "get_performance":
+            try:
+                text = asyncio.run(cdp_eval(t["js"], args))
+                data = json.loads(text or "null") or {}
+                if plugins:
+                    data["tdp_plugins"] = plugins
+                try:
+                    data["gamescope_fps_limit"] = deck_tools.gamescope_fps_limit()
+                    data["note"] = ("gamescope_fps_limit is the frame limiter actually applied to the game (0 = none); "
+                                    "per_app.fps_limit is Steam's setting and can differ")
+                except Exception:
+                    pass
+                return json.dumps(data)[:MAX_OUTPUT], False
+            except Exception as e:
+                return f"{type(e).__name__}: {e}", True
+        if False:
             try:
                 text = asyncio.run(cdp_eval(t["js"], args))
                 data = json.loads(text or "null") or {}
@@ -767,6 +786,8 @@ def call_tool(name, args):
                 return json.dumps(data)[:MAX_OUTPUT], False
             except Exception as e:
                 return f"{type(e).__name__}: {e}", True
+    if name == "set_performance" and args.get("fps_limit") is not None:
+        return set_fps_limit(t, args)
     if name == "sign_in":
         try:
             return json.dumps(asyncio.run(sign_in(args))), False
@@ -778,6 +799,42 @@ def call_tool(name, args):
         return (text or "null")[:MAX_OUTPUT], False
     except Exception as e:
         return f"{type(e).__name__}: {e}", True
+
+
+def set_fps_limit(t, args):
+    """The FPS cap that gamescope (Game Mode's compositor) enforces on the game is its own frame
+    limiter, set through the GAMESCOPE_FPS_LIMIT root property (gamescope's steamcompmgr.cpp). On
+    the Legion Go S (v1.0.12) Steam's settings store read 60 while the game stayed capped at 57, so the
+    store can't be trusted to tell. So: update Steam's settings as the Quick Access menu does (best
+    effort), then set gamescope's limiter and read it back; gamescope's value decides success."""
+    v = int(args["fps_limit"])
+    store, store_error = None, None
+    try:
+        store = json.loads(asyncio.run(cdp_eval(t["js"], dict(args, _fps_soft=True))) or "null")
+    except Exception as e:
+        store_error = str(e)
+        if re.search(r"isn't a cap Steam offers|too low|only available in Game Mode", store_error):
+            return store_error, True
+    before = deck_tools.gamescope_fps_limit()
+    try:
+        deck_tools.set_gamescope_fps_limit(v)
+        after = deck_tools.gamescope_fps_limit()
+    except Exception as e:
+        after, gs_error = None, str(e)
+    else:
+        gs_error = None
+    if after is None:
+        # No gamescope limiter to reach (not in Game Mode, or no xprop): Steam's settings decide.
+        if store_error:
+            return store_error, True
+        return json.dumps(dict(store or {}, gamescope="not reachable" + (f" ({gs_error})" if gs_error else "")))[:MAX_OUTPUT], False
+    if after != v:
+        return (f"The FPS cap didn't take: the game's frame limiter (gamescope) still shows "
+                f"{after or 'no'} FPS cap, and Steam's settings {('said: ' + store_error) if store_error else 'were updated'}. "
+                "Set it in the Quick Access menu's Performance tab."), True
+    out = {"fps_limit": v, "verified": True, "gamescope_fps_limit": after, "gamescope_before": before,
+           "already_set": before == v, "steam_settings": store if store is not None else {"error": store_error}}
+    return json.dumps(out, default=str)[:MAX_OUTPUT], False
 
 
 def handle(msg):
