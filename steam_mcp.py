@@ -77,14 +77,24 @@ const setSetting = (key, value) => {
   return f(key, value);
 };
 const steamSettings = () => (window.settingsStore && window.settingsStore.settings) || {};
-// The TDP in a performance profile (the Quick Access TDP switch and slider), or undefined when the
-// profile has no TDP fields. The slider's number stays in tdp_limit while the switch is off.
-const tdpOf = (pa) => {
-  if (!pa || (pa.tdp_limit === undefined && pa.is_tdp_limit_enabled === undefined)) return undefined;
-  const on = pa.is_tdp_limit_enabled;
-  return { tdp: { source: "this game's profile (Quick Access > Performance)", enabled: on === undefined ? null : !!on,
-                  watts: on ? pa.tdp_limit : null, slider_watts: pa.tdp_limit,
-                  note: on ? undefined : "the TDP limit switch is off, so the slider's number isn't applied" } };
+// The TDP limit Steam uses, for get_performance and set_performance's read-back. On the Legion Go S
+// (and newer SteamOS) it's the settings-store switch steamos_tdp_limit_enabled with the watts in
+// steamos_tdp_limit; the performance profile's tdp fields there are an older copy with a 15 W max
+// (PC session's read of Kevin's Legion, Jan 1). Only without the settings keys does the profile decide.
+const tdpUsesSettings = () => steamSettings().steamos_tdp_limit_enabled !== undefined;
+const tdpNow = (pa) => {
+  const st = steamSettings();
+  if (tdpUsesSettings()) {
+    const on = !!st.steamos_tdp_limit_enabled;
+    return { source: "Steam's TDP limit switch (settings)", enabled: on, watts: on ? Number(st.steamos_tdp_limit) : null,
+             saved_watts: Number(st.steamos_tdp_limit), note: on ? undefined : "the TDP limit switch is off, so the saved watts aren't applied" };
+  }
+  if (pa && (pa.tdp_limit !== undefined || pa.is_tdp_limit_enabled !== undefined)) {
+    const on = !!pa.is_tdp_limit_enabled;
+    return { source: "this game's performance profile", enabled: on, watts: on ? pa.tdp_limit : null, saved_watts: pa.tdp_limit,
+             note: on ? undefined : "the TDP limit switch is off, so the saved watts aren't applied" };
+  }
+  return { source: "none found", enabled: null, watts: null };
 };
 const runningApps = () => (window.SteamUIStore && window.SteamUIStore.RunningApps) || [];
 const SHORTCUT = 1073741824;
@@ -259,11 +269,9 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
          ...(p ? {} : { note: "Steam's performance settings weren't found on this Steam version; the Quick Access Performance tab still works" }),
          current_game_id: p?.nCurrentGameID,
          per_app: p?.msgSettingsPerApp, global: p?.msgSettingsGlobal, limits: p?.msgLimits, state: p?.msgState,
-         // v1.0.21: the TDP Steam uses lives in the game's profile (per_app). The old top-level
-         // steamos_tdp_limit (often 16 on the Legion) is an older setting that the Quick Access slider
-         // doesn't use, and reading it as the current limit made Claude say Steam held 16 W.
-         ...(tdpOf(p?.msgSettingsPerApp) ?? { tdp: { source: "older SteamOS setting", enabled: s.steamos_tdp_limit_enabled, watts: s.steamos_tdp_limit } }),
-         ...(tdpOf(p?.msgSettingsPerApp) ? { older_tdp_setting: { enabled: s.steamos_tdp_limit_enabled, watts: s.steamos_tdp_limit, note: "not used: the game's profile decides the TDP" } } : {}) };
+         // v1.0.21: the TDP Steam uses, from where Steam keeps it on this handheld (see tdpNow).
+         tdp: tdpNow(p?.msgSettingsPerApp),
+         ...(tdpUsesSettings() && p?.msgLimits ? { tdp_note: "limits.tdp_limit_min/max belong to the profile's older TDP fields; the real range is in tdp_range" } : {}) };
 """,
     },
     "tdp_plugins": {
@@ -315,9 +323,10 @@ const range = (v, lo, hi, what, unit) => {
 };
 const lim0 = limits();
 if (ARGS.refresh_hz != null) range(ARGS.refresh_hz, lim0.display_refresh_manual_hz_min, lim0.display_refresh_manual_hz_max, "Refresh rate", " Hz");
-if (ARGS.tdp_watts != null) range(ARGS.tdp_watts, lim0.tdp_limit_min, lim0.tdp_limit_max, "TDP", " W");
+const tdpRange = ARGS._tdp_range || (tdpUsesSettings() ? null : { min: lim0.tdp_limit_min, max: lim0.tdp_limit_max });
+if (ARGS.tdp_watts != null && tdpRange) range(ARGS.tdp_watts, tdpRange.min, tdpRange.max, "TDP", " W");
 const needsPerf = ["fps_limit", "refresh_hz", "per_game_profile", "perf_overlay_level"].some(k => ARGS[k] != null)
-  || ((ARGS.tdp_watts != null || ARGS.tdp_enabled != null) && p && typeof p.SetTDPLimit === "function");
+  || ((ARGS.tdp_watts != null || ARGS.tdp_enabled != null) && !tdpUsesSettings() && p && typeof p.SetTDPLimit === "function");
 if (needsPerf && !(SteamClient.System && SteamClient.System.Perf)) throw new Error("Steam's performance controls are only available in Game Mode");
 if (needsPerf && !p) throw new Error("Steam's performance settings weren't found on this Steam version. Set it in the Quick Access menu's Performance tab instead");
 const has = (name) => p && typeof p[name] === "function";
@@ -437,14 +446,30 @@ if (ARGS.perf_overlay_level != null) {
   p.SetPerfOverlayLevel(ARGS.perf_overlay_level);
   done.push("perf_overlay_level");
 }
-if (ARGS.tdp_enabled != null && ARGS.tdp_watts == null && has("SetTDPLimitEnabled")) {
+// Settings route (the Legion): write the switch and watts, then wait until Steam's settings show them.
+const settingsTdp = async (on, watts) => {
+  const want = (st) => !!st.steamos_tdp_limit_enabled === on && (watts == null || Number(st.steamos_tdp_limit) === watts);
+  if (want(steamSettings())) { done.push("tdp (already set)"); return; }
+  if (watts != null) await setSetting("steamos_tdp_limit", watts);
+  await setSetting("steamos_tdp_limit_enabled", on);
+  for (let t = 0; t <= (ARGS._wait_ms || 3000); t += 100) {
+    if (want(steamSettings())) { done.push("tdp"); routes.tdp = "steam settings"; return; }
+    await sleep(100);
+  }
+  const st = steamSettings();
+  failed.push(`tdp: Steam still shows the TDP limit ${st.steamos_tdp_limit_enabled ? "on at " + st.steamos_tdp_limit + " W" : "off"}`);
+};
+const tdpBySettings = tdpUsesSettings();
+if (tdpBySettings && ARGS.tdp_watts != null) await settingsTdp(ARGS.tdp_watts > 0, ARGS.tdp_watts > 0 ? ARGS.tdp_watts : null);
+else if (tdpBySettings && ARGS.tdp_enabled != null) await settingsTdp(!!ARGS.tdp_enabled, null);
+if (!tdpBySettings && ARGS.tdp_enabled != null && ARGS.tdp_watts == null && has("SetTDPLimitEnabled")) {
   const on = !!ARGS.tdp_enabled;
   await apply("tdp_enabled", [R("quick access setter", () => p.SetTDPLimitEnabled(on)),
                               R("settings update", () => sendUpdate({ is_tdp_limit_enabled: on }))],
     s => s.is_tdp_limit_enabled !== undefined && !!s.is_tdp_limit_enabled === on,
     s => s.is_tdp_limit_enabled === undefined ? "no TDP switch in this profile" : s.is_tdp_limit_enabled ? `the TDP limit on at ${s.tdp_limit} W` : "the TDP limit switch off");
 }
-if (ARGS.tdp_watts != null) {
+if (!tdpBySettings && ARGS.tdp_watts != null) {
   const v = ARGS.tdp_watts;
   if (has("SetTDPLimitEnabled") && has("SetTDPLimit")) {
     // Newer SteamOS keeps TDP in the performance profile, like the FPS cap.
@@ -472,10 +497,10 @@ if (failed.length) {
     + " Set it in the Quick Access menu's Performance tab, and check whether the game uses its own profile there.");
 }
 return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enabled ? pa.fps_limit : 0, refresh_hz: pa.display_refresh_manual_hz,
-         tdp_watts: pa.is_tdp_limit_enabled ? pa.tdp_limit : null, tdp_enabled: pa.is_tdp_limit_enabled, per_game_profile: profileOn(pa) },
+         tdp_watts: tdpNow(pa).watts, tdp_enabled: tdpNow(pa).enabled, per_game_profile: profileOn(pa) },
          routes, steam_store_note: soft.length ? soft.join("; ") : undefined, confirmed_by_steam: canConfirm, steam_updates_seen: notices,
          profile: { current_game_id: stateMsg.current_game_id ?? fresh()?.nCurrentGameID, active_profile_game_id: stateMsg.active_profile_game_id ?? fresh()?.nActiveProfileGameID },
-         vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), ...(tdpOf(pa) ? {} : { tdp_limit_enabled: s.steamos_tdp_limit_enabled, tdp_limit_watts: s.steamos_tdp_limit }) };
+         vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), tdp: tdpNow(pa) };
 """,
     },
 }
@@ -1027,6 +1052,13 @@ def _call_tool(name, args):
             return json.dumps({"path": asyncio.run(take_screenshot())}), False
         except Exception as e:
             return f"{type(e).__name__}: {e}", True
+    if name == "set_performance" and (args.get("tdp_watts") is not None or args.get("tdp_enabled") is not None):
+        try:
+            rng = deck_tools.tdp_range(deck_tools.device())
+            if rng:
+                args = dict(args, _tdp_range=rng)
+        except Exception:
+            pass
     if name in ("tdp_plugins", "get_performance", "set_performance"):
         try:
             appid = args.get("appid") or _running_appid()
@@ -1049,6 +1081,15 @@ def _call_tool(name, args):
                 data = json.loads(text or "null") or {}
                 if plugins:
                     data["tdp_plugins"] = plugins
+                try:
+                    data["tdp_range"] = deck_tools.tdp_range(deck_tools.device())
+                    hw = deck_tools.hw_tdp()
+                    if hw:
+                        data["hardware_tdp_watts"] = hw.get("watts")
+                        data["hardware_note"] = ("hardware_tdp_watts is the power limit the firmware applies right now; "
+                                                 "Steam's TDP switch (tdp) is what Claude changes")
+                except Exception:
+                    pass
                 try:
                     data["gamescope_fps_limit"] = deck_tools.gamescope_fps_limit()
                     data["note"] = ("gamescope_fps_limit is the frame limiter actually applied to the game (0 = none); "

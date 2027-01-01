@@ -257,7 +257,12 @@ const mode = process.argv[1];
 globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { subs.push(cb); return { unregister() {} }; } } }, Apps: {} };
 // Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
 const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr", tdp_limit: 16, is_tdp_limit_enabled: false };
-globalThis.settingsStore = { settings: { steamos_tdp_limit_enabled: false, steamos_tdp_limit: 16 } };
+globalThis.settingsStore = { settings: mode === "settingstdp" ? { steamos_tdp_limit_enabled: false, steamos_tdp_limit: 16 } : {} };
+if (mode === "settingstdp") {
+  // Steam's settings writer, found by its source like steam_mcp's setSetting does.
+  const writer = function (k, v) { /* SteamClient.Settings.SetSetting( */ calls.push(["setting", k, v]); settingsStore.settings[k] = v; };
+  window.DFL = { findModuleExport: (t) => [writer].find(e => { try { return t(e); } catch { return false; } }) };
+}
 const takes = (first) => mode === "truefirst" ? first === true : mode !== "ignore";
 if (mode === "ignore") SteamClient.System.Perf.noop = true;
 const tell = () => { if (mode !== "silent") setTimeout(() => subs.forEach(f => f(new ArrayBuffer(8))), 20); };
@@ -297,25 +302,33 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertEqual(res["r"]["profile"]["active_profile_game_id"], "1030300")
         self.assertNotIn("(already set)", json.dumps(res["r"]))
 
-    def test_tdp_reads_from_the_game_profile(self):
-        """test9: Claude said Steam held 16 W; that was the older top-level setting, not the profile."""
-        res = self.run_js("global", self.expr("get_performance", {}))
-        self.assertEqual(res["r"]["tdp"]["enabled"], False)
-        self.assertIsNone(res["r"]["tdp"]["watts"])
-        self.assertEqual(res["r"]["tdp"]["slider_watts"], 16)
-        self.assertNotIn("tdp_limit_watts", res["r"])
+    def test_tdp_from_steam_settings_on_the_legion(self):
+        """test10: the Legion's TDP switch is steamos_tdp_limit(_enabled); the profile's copy stops at 15 W."""
+        res = self.run_js("settingstdp", self.expr("get_performance", {}))
+        self.assertEqual(res["r"]["tdp"]["source"], "Steam's TDP limit switch (settings)")
+        self.assertEqual((res["r"]["tdp"]["enabled"], res["r"]["tdp"]["watts"], res["r"]["tdp"]["saved_watts"]), (False, None, 16))
 
-    def test_tdp_switch_on_for_the_game_profile(self):
-        res = self.run_js("global", self.expr("set_performance", {"per_game_profile": True, "tdp_enabled": True, "_wait_ms": 300}))
+    def test_tdp_watts_by_settings_uses_the_real_range(self):
+        res = self.run_js("settingstdp", self.expr("set_performance", {"tdp_watts": 20, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
+        self.assertIn(["setting", "steamos_tdp_limit", 20], res["calls"])
+        self.assertIn(["setting", "steamos_tdp_limit_enabled", True], res["calls"])
+        self.assertEqual((res["r"]["now"]["tdp_watts"], res["r"]["now"]["tdp_enabled"]), (20, True))
+        self.assertNotIn("tdp", [c[0] for c in res["calls"]])  # the profile's 15 W copy isn't used
+        res = self.run_js("settingstdp", self.expr("set_performance", {"tdp_watts": 40, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
+        self.assertIn("outside this handheld's range (5-33 W)", res["err"])
+
+    def test_tdp_switch_on_by_settings(self):
+        res = self.run_js("settingstdp", self.expr("set_performance", {"per_game_profile": True, "tdp_enabled": True, "_wait_ms": 300}))
         self.assertIn(["profile", True], res["calls"])
+        self.assertIn(["setting", "steamos_tdp_limit_enabled", True], res["calls"])
+        self.assertEqual(res["r"]["now"]["tdp_enabled"], True)
+
+    def test_tdp_profile_route_without_settings_keys(self):
+        res = self.run_js("global", self.expr("set_performance", {"tdp_enabled": True, "_wait_ms": 300}))
         self.assertIn(["tdpon", True], res["calls"])
         self.assertEqual(res["r"]["now"]["tdp_enabled"], True)
-        self.assertEqual(res["r"]["applied"], ["per_game_profile", "tdp_enabled"])
-
-    def test_tdp_watts_sets_and_turns_on(self):
-        res = self.run_js("global", self.expr("set_performance", {"tdp_watts": 10, "_wait_ms": 300}))
-        self.assertEqual(res["r"]["now"]["tdp_watts"], 10)
-        self.assertIn(["tdpon", True], res["calls"])
+        res = self.run_js("global", self.expr("get_performance", {}))
+        self.assertEqual(res["r"]["tdp"]["source"], "this game's performance profile")
 
     def test_fps_with_decky_ui_lookup(self):
         res = self.run_js("dfl", self.expr("set_performance", {"fps_limit": 15, "_wait_ms": 300}))
@@ -953,6 +966,42 @@ class BlockGameInput(unittest.TestCase):
         i = src.index("async def _unload")
         self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 2000])
         self.assertIn("_exit_backstop(1.0)", src[i:i + 2000])
+
+
+class DockyAndTdpRange(unittest.TestCase):
+    def _home(self, enforce):
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, "homebrew", "plugins", "Docky"))
+        json.dump({"name": "Docky", "publish": {"description": "TDP and fan control"}},
+                  open(os.path.join(home, "homebrew", "plugins", "Docky", "plugin.json"), "w"))
+        cfg = os.path.join(home, "docky.json")
+        if enforce is not None:
+            json.dump({"tdpEnforce": enforce, "tdp": 12}, open(cfg, "w"))
+        return home, cfg
+
+    def test_docky_not_in_charge_without_enforce(self):
+        home, cfg = self._home(False)
+        self.assertIsNone(dt.tdp_plugin_in_charge(1030300, home, cfg))
+        self.assertIn("enforce is off", dt.tdp_plugins(1030300, home, cfg)[0]["note"])
+
+    def test_docky_in_charge_with_enforce(self):
+        home, cfg = self._home(True)
+        self.assertEqual(dt.tdp_plugin_in_charge(1030300, home, cfg)["name"], "Docky")
+
+    def test_docky_unreadable_still_asks(self):
+        home, cfg = self._home(None)
+        self.assertEqual(dt.tdp_plugin_in_charge(1030300, home, cfg)["name"], "Docky")
+
+    def test_range_from_firmware_then_legion_default(self):
+        base = tempfile.mkdtemp()
+        a = os.path.join(base, "lenovo-wmi", "attributes", "ppt_pl1_spl")
+        os.makedirs(a)
+        for f, v in (("current_value", 33), ("min_value", 5), ("max_value", 33)):
+            open(os.path.join(a, f), "w").write(f"{v}\n")
+        self.assertEqual(dt.hw_tdp(base), {"watts": 33, "min": 5, "max": 33})
+        self.assertEqual(dt.tdp_range("steam_deck", base), {"min": 5, "max": 33})
+        self.assertEqual(dt.tdp_range("legion_go_s", tempfile.mkdtemp()), {"min": 5, "max": 33})
+        self.assertIsNone(dt.tdp_range("steam_deck", tempfile.mkdtemp()))
 
 
 class ApprovalByController(unittest.TestCase):

@@ -1339,7 +1339,7 @@ class ChordWatcher:
 # ("default" too), used per game when "enableTdpProfiles" is on (its py_modules/plugin_settings.py).
 # PowerTools: ~/.config/powertools/<appid>.json per game, default_settings.json otherwise, with
 # gpu.slow_ppt/fast_ppt in the device's power units (its backend/src/utility.rs, persist/).
-KNOWN_TDP_PLUGINS = {"simpledeckytdp": "SimpleDeckyTDP", "powertools": "PowerTools"}
+KNOWN_TDP_PLUGINS = {"simpledeckytdp": "SimpleDeckyTDP", "powertools": "PowerTools", "docky": "Docky"}
 
 
 def _read_json(path):
@@ -1364,7 +1364,53 @@ def _watts(v):
     return round(v, 1)
 
 
-def tdp_plugins(appid=None, home=None):
+def _find_key(obj, key):
+    """The value of `key` anywhere in a parsed JSON object, or None."""
+    if isinstance(obj, dict):
+        if key in obj:
+            return obj[key]
+        for v in obj.values():
+            r = _find_key(v, key)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_key(v, key)
+            if r is not None:
+                return r
+    return None
+
+
+def hw_tdp(base="/sys/class/firmware-attributes"):
+    """The handheld's sustained power limit from firmware (ppt_pl1_spl on the Legion Go S):
+    {watts, min, max}, or None where the firmware doesn't offer it. Read-only."""
+    for attr in sorted(glob.glob(os.path.join(base, "*", "attributes", "ppt_pl1_spl"))):
+        out = {}
+        for k, f in (("watts", "current_value"), ("min", "min_value"), ("max", "max_value")):
+            try:
+                with open(os.path.join(attr, f)) as fh:
+                    out[k] = int(fh.read().strip())
+            except (OSError, ValueError):
+                pass
+        if out:
+            return out
+    return None
+
+
+# The Legion Go S's TDP range when the firmware doesn't say (PC session's read, Jan 1 2027).
+GO_S_TDP_RANGE = {"min": 5, "max": 33}
+
+
+def tdp_range(device=None, base="/sys/class/firmware-attributes"):
+    hw = hw_tdp(base)
+    if hw and hw.get("min") is not None and hw.get("max"):
+        return {"min": hw["min"], "max": hw["max"]}
+    if (device or "").startswith("legion_go_s"):
+        return dict(GO_S_TDP_RANGE)
+    return None
+
+
+def tdp_plugins(appid=None, home=None, docky_config="/var/lib/docky/config.json"):
     """Installed Decky plugins that control TDP, with what they set for `appid` where readable.
 
     [] when there are none (then nothing about TDP changes). Each entry: name, enabled, and, when
@@ -1409,15 +1455,26 @@ def tdp_plugins(appid=None, home=None):
                 e.update(per_game=per_game, tdp_watts=_watts(gpu.get("slow_ppt")),
                          fast_tdp_watts=_watts(gpu.get("fast_ppt")),
                          source="per-game file" if per_game else "default settings")
+        elif key == "docky":
+            # Docky keeps its settings in /var/lib/docky/config.json. It only holds the TDP when
+            # tdpEnforce is on (false on Kevin's Legion, Jan 1); otherwise Steam's TDP switch decides.
+            st = _read_json(docky_config)
+            if st is None:
+                e["note"] = "a TDP plugin this version can't read; ask before changing TDP"
+            elif _find_key(st, "tdpEnforce"):
+                e.update(per_game=False, tdp_watts=_find_key(st, "tdp") or _find_key(st, "tdpLimit") or "unknown",
+                         source="Docky's TDP enforce setting")
+            else:
+                e["note"] = "TDP enforce is off, so Steam's TDP setting decides"
         else:
             e["note"] = "a TDP plugin this version can't read; ask before changing TDP"
         found.append(e)
     return found
 
 
-def tdp_plugin_in_charge(appid=None, home=None):
+def tdp_plugin_in_charge(appid=None, home=None, docky_config="/var/lib/docky/config.json"):
     """The enabled plugin that sets the TDP for this game (a readable TDP value), or None."""
-    for e in tdp_plugins(appid, home):
+    for e in tdp_plugins(appid, home, docky_config):
         if e.get("enabled") and (e.get("tdp_watts") is not None or "can't read" in e.get("note", "")):
             return e
     return None
