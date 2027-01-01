@@ -1,6 +1,6 @@
 {
-  "version": "1.0.8",
-  "zip": "claude-deck-1.0.8.zip",
-  "sha256": "5fed7b4ea171f2d9b54dcda5062842d63bbd74285d37ede02375517441f8f258",
-  "notes": "Fixes the FPS cap and other Steam tools on newer SteamOS (the reading push error), picks the right Steam tab, gives plain errors with the Quick Access Performance tab as the fallback, and starts Steam hooks one by one."
+  "version": "1.0.9",
+  "zip": "claude-deck-1.0.9.zip",
+  "sha256": "4efc788a4685e015ac396f95367eb5701531e32baba6852c0788701eb887d688",
+  "notes": "FPS cap, refresh rate and TDP changes are read back from Steam and only reported as done when Steam shows them. Claude tries the other form of Steam's call once, and only uses FPS caps Steam offers at the current refresh rate."
 }
