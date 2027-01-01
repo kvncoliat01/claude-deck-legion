@@ -180,6 +180,18 @@ def _pretty_tool(name):
     return name.replace("mcp__steam__", "steam.")
 
 
+SMOOTHER_PROMPT = "Make it smoother"
+SMOOTHER_TASK = (
+    "The user tapped Make it smoother: the running game feels laggy or choppy. 1. Read the current "
+    "performance settings with get_performance (and tdp_plugins if a TDP plugin is installed). 2. Search "
+    "the web for recommended {device} / SteamOS settings for this game: in-game graphics settings, FSR or "
+    "upscaling, FPS cap, refresh rate, TDP and Proton version. Prefer recent sources and say where each "
+    "tip came from. 3. Suggest a short list, the biggest win first, at most 6 items. Split it into what "
+    "you can change yourself (FPS cap, refresh rate, TDP; each asks the user first with an approval card) "
+    "and in-game settings the user sets in the game's menu. If a TDP plugin is in charge, say what it has "
+    "set and leave the TDP to it. Don't change anything until the user says which to apply.")
+
+
 def _system_prompt():
     """SYSTEM_PROMPT with the handheld it's really running on."""
     name = deck_tools.device_name()
@@ -632,6 +644,17 @@ class Plugin:
             decky.logger.exception("send failed")
             await self._push("error", f"Couldn't reach Claude: {_clip(e, 400)}")
         return True
+
+    async def smoother(self, context=None):
+        """The "Make it smoother" button: Claude looks at the running game's performance, looks up
+        recommended Legion Go S / SteamOS settings for it, and suggests a short list. Changes it can
+        make still ask first (see deck_policy); in-game settings are listed for the user to set."""
+        context = dict(context or {})
+        if context.get("Running game", "none") == "none":
+            await self._push("error", "Start a game first, then tap Make it smoother.")
+            return False
+        context["Task"] = SMOOTHER_TASK.format(device=deck_tools.device_name())
+        return await self.send(SMOOTHER_PROMPT, context)
 
     def _with_context(self, prompt, context):
         context = dict(context or {})

@@ -199,6 +199,35 @@ class PerformanceAsksFirst(unittest.TestCase):
             self.assertEqual(json.loads(text)["in_charge"]["name"], "SimpleDeckyTDP")
 
 
+class MakeItSmoother(unittest.TestCase):
+    def setUp(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.main = main
+
+    def test_sends_task_with_game(self):
+        import asyncio
+        p = self.main.Plugin.__new__(self.main.Plugin)
+        p.send, p._push = mock.AsyncMock(return_value=True), mock.AsyncMock()
+        ok = asyncio.run(self.main.Plugin.smoother(p, {"Running game": "Hades II (appid 1145350)"}))
+        self.assertTrue(ok)
+        prompt, ctx = p.send.call_args.args
+        self.assertEqual(prompt, "Make it smoother")
+        for word in ("get_performance", "Search the web", "in-game", "approval card", "TDP plugin"):
+            self.assertIn(word, ctx["Task"])
+
+    def test_needs_a_game(self):
+        import asyncio
+        p = self.main.Plugin.__new__(self.main.Plugin)
+        p.send, p._push = mock.AsyncMock(), mock.AsyncMock()
+        self.assertFalse(asyncio.run(self.main.Plugin.smoother(p, {"Running game": "none"})))
+        p.send.assert_not_called()
+
+
 class Battery(unittest.TestCase):
     def test_finds_system_battery(self):
         tmp = tempfile.mkdtemp()

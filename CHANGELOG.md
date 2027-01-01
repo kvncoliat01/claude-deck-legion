@@ -3,6 +3,9 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.7
+- New **Make it smoother** button under Now playing. When a game feels laggy, tap it: Claude reads the game's performance settings, looks up recommended Legion Go S / SteamOS settings for that game online (in-game graphics too), and suggests a short list with where each tip came from. FPS cap, refresh rate and TDP changes still ask you first; in-game settings are listed for you to set. A TDP plugin's settings are left alone.
+
 ## v1.0.6
 - Changing the TDP, FPS cap or refresh rate always asks you first with an approval card (Full trust aside), also from the low-battery offer.
 - If a TDP plugin like SimpleDeckyTDP or PowerTools is installed, Claude reads what it has set for the game, tells you, and doesn't override it. Changes go through that plugin's own panel. With no TDP plugin installed, nothing else changes.

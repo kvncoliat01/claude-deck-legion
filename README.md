@@ -109,6 +109,10 @@ Claude has real tools on your Legion Go S, not just a chat window:
 | "Sign me in to Heroic" | Show a QR code and code right in the chat; passwords go to a private file Claude never reads |
 | "What should I play tonight?" | Look through your library and playtime, and pick something |
 
+**Make it smoother.** Game feeling laggy? Tap Make it smoother under Now playing. Claude checks the
+game's performance settings, looks up recommended Legion Go S settings for it online, and gives you a
+short list: what it can change for you (each with an approval card) and what to set in the game's menu.
+
 **Performance changes ask first.** Changing the TDP, FPS cap or refresh rate always shows an approval
 card (outside Full trust). If a TDP plugin like SimpleDeckyTDP or PowerTools is installed, Claude reads
 what it has set for the game and tells you, and leaves it alone: you change it in that plugin's panel.

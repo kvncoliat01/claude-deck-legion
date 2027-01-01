@@ -118,6 +118,7 @@ const voiceAvailable = callable<[], boolean>("voice_available");
 const micStart = callable<[], { ok?: boolean; error?: string }>("mic_start");
 const micStop = callable<[], { text?: string; error?: string }>("mic_stop");
 const stop = callable<[], boolean>("stop");
+const smootherCall = callable<[context: Record<string, string>], boolean>("smoother");
 const newChat = callable<[], boolean>("new_chat");
 
 const CHAT_ROUTE = "/claude-chat";
@@ -287,6 +288,11 @@ async function submit(text: string, spoken = false) {
   shot = null;
   notify();
   await send(text, deckContext(), s, spoken);
+}
+
+/** Make it smoother: Claude checks the game's performance and looks up recommended settings. */
+async function makeSmoother() {
+  await smootherCall(deckContext());
 }
 
 /** Reopen the Quick Access menu on Decky's tab, where this plugin stays the active panel. */
@@ -1778,6 +1784,12 @@ function Panel() {
                 <div style={{ fontWeight: 600, fontSize: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{app.display_name}</div>
               </div>
             </div>
+          )}
+          {app && (
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, justifyContent: "center", height: "40px", padding: "0 16px" }} onClick={makeSmoother} disabled={running}>
+              <Icon name="gauge" size={17} />
+              Make it smoother
+            </DialogButton>
           )}
 
           <Focusable style={{ display: "flex", flexDirection: "column", gap: "10px", ...wide }}>
