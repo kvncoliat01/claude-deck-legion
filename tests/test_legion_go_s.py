@@ -419,13 +419,22 @@ class GamescopeFpsCap(unittest.TestCase):
         self.assertIn("gamescope override (as Steam sends it)", r["routes"])
         self.assertIn("the way Steam's slider sends it", r["note"])
 
-    def test_slider_updated_when_learned(self):
+    slider_reply = "true"
+
+    def test_slider_silent_asks_to_reteach(self):
+        self.slider_reply = "false"
+        try:
+            self.test_slider_updated_when_learned(expect="teach the FPS slider again")
+        finally:
+            self.slider_reply = "true"
+
+    def test_slider_updated_when_learned(self, expect="updated"):
         sm = self.sm()
         sent = []
         async def cdp(body, args):
             if "UpdateSettings(ARGS.b64)" in body:
                 sent.append(args["b64"])
-                return "true"
+                return self.slider_reply
             return '{"applied": []}'
         vals = [55, 90]
         with mock.patch.object(sm, "cdp_eval", cdp), \
@@ -435,7 +444,7 @@ class GamescopeFpsCap(unittest.TestCase):
                 mock.patch.object(sm.deck_tools, "fps_slider_message", lambda v: f"MSG{v}"):
             text, err = sm.call_tool("set_performance", {"fps_limit": 90})
         self.assertFalse(err)
-        self.assertEqual(json.loads(text)["quick_access_slider"], "updated")
+        self.assertIn(expect, json.loads(text)["quick_access_slider"])
         self.assertEqual(sent, ["MSG90"])
 
     def test_gamescope_still_old(self):

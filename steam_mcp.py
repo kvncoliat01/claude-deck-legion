@@ -818,6 +818,19 @@ def call_tool(name, args):
         return f"{type(e).__name__}: {e}", True
 
 
+# Send the learned slider update and wait for Steam's own state update in reply: no reply means the
+# saved setting may no longer match this Steam version.
+SLIDER_SEND_JS = r"""
+let seen = 0, sub = null;
+try { sub = SteamClient.System.Perf.RegisterForStateChanges(() => { seen++; }); } catch {}
+SteamClient.System.Perf.UpdateSettings(ARGS.b64);
+if (!sub) return true;
+for (let t = 0; t < 2000 && !seen; t += 100) await sleep(100);
+try { sub.unregister && sub.unregister(); } catch {}
+return seen > 0;
+"""
+
+
 def set_fps_limit(t, args):
     """The FPS cap that gamescope (Game Mode's compositor) enforces on the game is its own frame
     limiter, set through the GAMESCOPE_FPS_LIMIT root property (gamescope's steamcompmgr.cpp). On
@@ -860,12 +873,16 @@ def set_fps_limit(t, args):
                 "Set it in the Quick Access menu's Performance tab."), True
     # The Quick Access slider: send the learned slider update with the new number, so the slider
     # shows (and keeps) what Claude set instead of sending its old number back.
-    slider = "not learned yet: Settings > Teach the FPS slider"
+    learned = os.path.exists(deck_tools.FPS_SLIDER_FILE)
+    slider = ("the saved slider setting no longer fits this Steam version: teach the FPS slider again in Settings"
+              if learned else "not learned yet: Settings > Teach the FPS slider")
     b64 = deck_tools.fps_slider_message(v) if v > 0 else None
     if b64:
         try:
-            asyncio.run(cdp_eval("SteamClient.System.Perf.UpdateSettings(ARGS.b64); return true;", {"b64": b64}))
-            slider = "updated"
+            answered = json.loads(asyncio.run(cdp_eval(SLIDER_SEND_JS, {"b64": b64})) or "false")
+            slider = ("updated" if answered else
+                      "Steam didn't respond to the saved slider setting (a Steam update may have changed it): "
+                      "teach the FPS slider again in Settings")
         except Exception as e:
             slider = f"couldn't update: {e}"
     elif v == 0:
