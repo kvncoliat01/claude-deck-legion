@@ -725,7 +725,12 @@ const readField = path => {
   for (const k of rest) o = o == null ? o : o[k];
   return o;
 };
-for (const c of [P.call, P.enable]) {
+if (P.setting_b64 && SteamClient.Settings && typeof SteamClient.Settings.SetSetting === "function") {
+  // The Quick Access slider's own save on the Legion Go S (learned by Teach the FPS slider).
+  await SteamClient.Settings.SetSetting(P.setting_b64);
+  did.push("SteamClient.Settings.SetSetting");
+}
+for (const c of did.length ? [] : [P.call, P.enable]) {
   if (!c) continue;
   const o = objOf(c.on);
   if (o && typeof o[c.method] === "function") { await o[c.method](...c.args); did.push(c.on + "." + c.method); }

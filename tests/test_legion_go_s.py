@@ -573,6 +573,24 @@ class TeachSliderEverywhere(unittest.TestCase):
                 dt.learn_fps_slider_obs(obs, 43)
         self.assertIn("the slider showed 77", str(e.exception))
 
+    def test_learns_settings_setsetting_from_legion_report(self):
+        """Kevin's 13:22 report: slider to 63 sent SteamClient.Settings.SetSetting("0KAKPw==")."""
+        obs = {"pages": [
+            {"page": "QuickAccess_uid2", "msgs": [], "changes": {},
+             "calls": [{"on": "SteamClient.OpenVR", "method": "TriggerOverlayHapticEffect", "args": [4, 0]}],
+             "sliders_before": [{"label": "12120", "value": 65}], "sliders_after": [{"label": "12120", "value": 51}]},
+            {"page": "SharedJSContext", "store": True, "msgs": [], "changes": {}, "notices": 1,
+             "calls": [{"on": "SteamClient.SharedConnection", "method": "SendMsg", "args": [2, "lwAAgCIAAAB"]},
+                       {"on": "SteamClient.Settings", "method": "SetSetting", "args": ["0KAKPw=="]},
+                       {"on": "SteamClient._internal", "method": "ExecutePromise", "args": ["function", "function"]}]}]}
+        with self.tmp():
+            found = dt.learn_fps_slider_obs(obs, 43)
+            plan = dt.fps_slider_plan(77)
+        self.assertEqual(found["learned_with"], 63)
+        self.assertEqual(found["setting"]["path"], [21002])
+        self.assertEqual(plan["setting_b64"], "0KAKTQ==")
+        self.assertEqual(plan["page"], "SharedJSContext")
+
     def test_report_decodes_state_numbers(self):
         import base64
         b64 = base64.b64encode(dt.pb_encode([[1, 2, [[2, 2, [[3, 0, 43], [4, 0, 1]]]]]])).decode()

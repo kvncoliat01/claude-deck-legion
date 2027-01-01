@@ -228,6 +228,7 @@ def _nums(args):
 
 
 def learn_fps_slider_obs(obs, target=43):
+    import base64
     """v1.0.16: learn from everything seen on every Steam page while the user moved the Quick Access
     frame-limit slider (calls, settings updates, store state), whatever number they settled on."""
     import json
@@ -235,8 +236,31 @@ def learn_fps_slider_obs(obs, target=43):
     with open(TEACH_LOG_FILE, "w") as f:
         json.dump(obs, f, default=str)
     pages = obs.get("pages") or []
-    # The number the slider ended on: a changed fps/frame store field first, then an fps/frame call's number.
-    value = None
+    # v1.0.20: on the Legion Go S (Kevin's 13:22 report) the slider saves through
+    # SteamClient.Settings.SetSetting with a one-field settings message holding the frame limit
+    # (field 21002 = 63 when he set 63). That's the way to move the slider: learn it first.
+    setting = None
+    for pg in pages:
+        for c in pg.get("calls") or []:
+            if c.get("on") != "SteamClient.Settings" or c.get("method") != "SetSetting":
+                continue
+            arg = (c.get("args") or [None])[0]
+            if not isinstance(arg, str):
+                continue
+            try:
+                raw = base64.b64decode(arg)
+                items = pb_decode(raw)
+                if pb_encode(items) != raw:
+                    continue
+            except (ValueError, TypeError):
+                continue
+            nums = [(f, v) for f, wt, v in items if wt == 0 and isinstance(v, int) and 5 <= v <= 240]
+            if len(items) == 1 and nums:
+                setting = {"template": arg, "path": [nums[0][0]], "kind": "varint", "value": nums[0][1],
+                           "page": pg.get("page")}
+    # The number the slider ended on: the setting's number, then a changed fps/frame store field, then an
+    # fps/frame call's number.
+    value = setting["value"] if setting else None
     for pg in pages:
         for k, v in (pg.get("changes") or {}).items():
             if FPS_WORDS.search(k.split(".")[-1]) and isinstance(v, (int, float)) and not isinstance(v, bool) and 5 <= v <= 240:
@@ -259,6 +283,9 @@ def learn_fps_slider_obs(obs, target=43):
     if value is None:
         value = int(target)
     found = {"version": 2, "learned_with": value, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if setting:
+        found["setting"] = {k: setting[k] for k in ("template", "path", "kind")}
+        found["page"] = setting["page"]
     # v1.0.17: on the Legion Go S the store's setters can't be wrapped (they're bound and read-only),
     # so the slider's call isn't seen, but its effect on the store's state is. A changed frame-limit
     # field in the state means the store's own setter is the way to move the slider.
@@ -304,7 +331,7 @@ def learn_fps_slider_obs(obs, target=43):
     if legacy:
         found.update({k: legacy[k] for k in ("template", "path", "kind")})
         found.setdefault("page", next((pg.get("page") for pg in pages if pg.get("msgs")), None))
-    if not any(k in found for k in ("call", "template", "field")):
+    if not any(k in found for k in ("setting", "call", "template", "field")):
         calls = sum(len(pg.get("calls") or []) for pg in pages)
         changes = sum(len(pg.get("changes") or {}) for pg in pages)
         notices = sum(pg.get("notices") or 0 for pg in pages)
@@ -327,6 +354,15 @@ def fps_slider_plan(fps):
     except (OSError, ValueError):
         return None
     plan = {"page": learned.get("page"), "field": learned.get("field")}
+    st = learned.get("setting")
+    if st:
+        import base64
+        try:
+            items = pb_decode(base64.b64decode(st["template"]))
+            if pb_set(items, st["path"], st.get("kind", "varint"), int(fps)):
+                plan["setting_b64"] = base64.b64encode(pb_encode(items)).decode()
+        except (ValueError, TypeError, KeyError):
+            pass
     c = learned.get("call")
     if c and isinstance(c.get("index"), int) and c["index"] < len(c.get("args") or []):
         args = list(c["args"])
@@ -337,7 +373,7 @@ def fps_slider_plan(fps):
     b64 = fps_slider_message(fps)
     if b64:
         plan["b64"] = b64
-    return plan if any(plan.get(k) for k in ("call", "b64", "field")) else None
+    return plan if any(plan.get(k) for k in ("setting_b64", "call", "b64", "field")) else None
 
 
 CHANGES_FILE = os.path.join(HOME, ".local/share/claude-deck/perf-changes.jsonl")
