@@ -622,6 +622,59 @@ class ChangeLogAndReport(unittest.TestCase):
         self.assertEqual(r["version"], "1.0.16")
 
 
+class ReportUploads(unittest.TestCase):
+    """v1.0.16: Send report uploads to the private reports repo once a token is pasted."""
+
+    def setUp(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        async def emit(name, data=None):
+            pass
+        fake.emit = emit
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.main = main
+        self.p = main.Plugin.__new__(main.Plugin)
+        d = tempfile.mkdtemp()
+        self.patch = mock.patch.object(main, "REPORT_TOKEN_FILE", os.path.join(d, "s", "reports-token"))
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def test_token_saved_private_and_checked(self):
+        r = asyncio.run(self.p.set_report_token("not a token"))
+        self.assertIn("error", r)
+        tok = "github_" + "pat_" + "A" * 40
+        self.assertTrue(asyncio.run(self.p.set_report_token(tok))["ok"])
+        self.assertEqual(os.stat(self.main.REPORT_TOKEN_FILE).st_mode & 0o777, 0o600)
+        self.assertTrue(asyncio.run(self.p.report_token_status())["configured"])
+        self.assertEqual(asyncio.run(self.p.report_token_status())["repo"], "kvncoliat01/claude-deck-reports")
+        asyncio.run(self.p.set_report_token(""))
+        self.assertFalse(asyncio.run(self.p.report_token_status())["configured"])
+
+    def test_upload_goes_to_private_repo_and_never_carries_token(self):
+        tok = "github_" + "pat_" + "B" * 40
+        asyncio.run(self.p.set_report_token(tok))
+        seen = {}
+        class R:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def read(s): return b'{"content": {"html_url": "https://github.com/x"}}'
+        def urlopen(req, timeout=0, context=None):
+            seen["url"], seen["method"], seen["auth"] = req.full_url, req.get_method(), req.get_header("Authorization")
+            return R()
+        import urllib.request
+        with mock.patch.object(urllib.request, "urlopen", urlopen), mock.patch.object(self.main, "_ssl", lambda: None):
+            self.assertEqual(self.p._upload_report('{"a": 1}', "x.json"), "https://github.com/x")
+            self.assertTrue(seen["url"].startswith("https://api.github.com/repos/kvncoliat01/claude-deck-reports/contents/reports/"))
+            self.assertEqual(seen["method"], "PUT")
+            with self.assertRaises(RuntimeError):
+                self.p._upload_report("oops " + tok, "y.json")
+
+
 class MicBadgeEvents(unittest.TestCase):
     """v1.0.13: the mic badge shows "Ready" the moment the combo is pressed, then "Listening"."""
 

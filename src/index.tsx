@@ -543,7 +543,50 @@ async function continueOnPhone() {
   showPhoneQr(r.url);
 }
 
-const buildReportCall = callable<[], { text?: string; path?: string; changes?: number; error?: string }>("build_report");
+const buildReportCall = callable<[], { text?: string; path?: string; changes?: number; uploaded?: string; upload_error?: string; error?: string }>("build_report");
+const setReportTokenCall = callable<[token: string], { ok?: boolean; error?: string }>("set_report_token");
+const reportTokenStatus = callable<[], { configured: boolean; repo: string }>("report_token_status");
+const reportTokenFromPhone = callable<[], { url?: string; error?: string }>("report_token_from_phone");
+
+/** Settings > Report uploads: paste the GitHub token for the private reports repo, from the phone
+ *  (QR code to a one-time page on the home Wi-Fi) or here. */
+async function reportUploads() {
+  const st = await reportTokenStatus().catch(() => ({ configured: false, repo: "" }));
+  const phone = await reportTokenFromPhone().catch(() => ({ error: "unavailable" } as { url?: string; error?: string }));
+  const qr = phone.url ? qrDataUrl(phone.url) : null;
+  const Body = () => {
+    const [tok, setTok] = useState("");
+    const [msg, setMsg] = useState(st.configured ? "Uploads are on." : "Uploads are off.");
+    return (
+      <div className="cd-root" style={{ ...(themeVars(themeById(theme)) as CSSProperties), display: "flex", gap: "20px", alignItems: "flex-start" }}>
+        {qr && <img src={qr} style={{ width: "170px", height: "170px", imageRendering: "pixelated", background: "#fff", borderRadius: "12px", padding: "6px" }} />}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "10px" }}>
+          <div style={{ fontFamily: v("display"), fontSize: "22px", fontWeight: 500 }}>Report uploads</div>
+          <div style={{ fontSize: "13px", color: v("dim"), lineHeight: 1.5 }}>
+            Send report uploads to your private repo {st.repo}. {qr ? "Scan with your phone and paste your GitHub token there, or paste it below." : "Paste your GitHub token below."} It needs Contents: Read and write on that repo only, and it stays on this handheld. {msg}
+          </div>
+          <TextField label="GitHub token" bIsPassword value={tok} onChange={(e: any) => setTok(e.target.value)} />
+          <Focusable flow-children="horizontal" style={{ display: "flex", gap: "8px" }}>
+            <DialogButton className="cd-btn" style={primaryBtn} onClick={async () => {
+              const r = await setReportTokenCall(tok);
+              setTok("");
+              setMsg(r.ok ? "Saved. Uploads are on." : r.error ?? "Couldn't save it.");
+            }}>Save</DialogButton>
+            {st.configured && (
+              <DialogButton className="cd-btn" style={ghostBtn} onClick={async () => { await setReportTokenCall(""); setMsg("Removed. Uploads are off."); }}>Remove token</DialogButton>
+            )}
+            <DialogButton className="cd-btn" style={ghostBtn} onClick={() => modal.Close()}>Close</DialogButton>
+          </Focusable>
+        </div>
+      </div>
+    );
+  };
+  const modal = showModal(
+    <ModalRoot onCancel={() => modal.Close()} onEscKeypress={() => modal.Close()}>
+      <Body />
+    </ModalRoot>,
+  );
+}
 
 /** Copy text: Steam's own clipboard call first (Game Mode), then the browser's, then the old way. */
 async function copyText(text: string): Promise<boolean> {
@@ -585,8 +628,14 @@ async function sendReport() {
     toaster.toast({ title: "Couldn't build the report", body: r.error ?? "Try again." });
     return;
   }
-  if (await copyText(r.text)) {
-    toaster.toast({ title: "Report copied", body: `Paste it anywhere. Also saved to ${r.path}.` });
+  const copied = await copyText(r.text);
+  if (r.uploaded) {
+    toaster.toast({ title: "Report uploaded", body: `Saved to your private reports repo${copied ? " and copied" : ""}.` });
+    return;
+  }
+  if (copied) {
+    toaster.toast({ title: r.upload_error ? "Report copied, not uploaded" : "Report copied",
+      body: r.upload_error ? `Upload failed: ${r.upload_error}` : `Paste it anywhere. Also saved to ${r.path}.`, duration: r.upload_error ? 9000 : undefined } as any);
     return;
   }
   // The clipboard didn't take it: show the report with a Copy button, and the file it's saved to.
@@ -2282,6 +2331,10 @@ function Panel() {
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={sendReport}>
               <Icon name="gauge" size={16} />
               <span style={{ flex: 1, textAlign: "left" }}>Send report</span>
+            </DialogButton>
+            <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={reportUploads}>
+              <Icon name="gauge" size={16} />
+              <span style={{ flex: 1, textAlign: "left" }}>Report uploads</span>
             </DialogButton>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />

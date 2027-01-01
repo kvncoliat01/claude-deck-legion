@@ -43,6 +43,12 @@ RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 UPSTREAM_RELEASES_API = f"https://api.github.com/repos/{UPSTREAM_REPO}/releases/latest"
 UPDATE_ASSET = "claude-deck.zip"
 UPDATES_RAW = f"https://raw.githubusercontent.com/{REPO}/master/updates/"
+# Send report uploads to a separate PRIVATE repo, with a fine-grained token the user pastes once
+# (Contents: Read and write on that repo only). The token stays on the handheld, readable only by
+# its owner, and is never logged, shown or put in a report. Without a token the report is only
+# copied to the clipboard and saved locally.
+REPORTS_REPO = "kvncoliat01/claude-deck-reports"
+REPORT_TOKEN_FILE = os.path.join(HOME, ".local/state/claude-deck/secrets/reports-token")
 UPDATE_ZIP_RE = re.compile(r"^claude-deck-\d+(\.\d+){1,3}\.zip$")
 UPDATE_DIR = os.path.join(HOME, ".cache/claude-deck/update")
 VOICE_FILES = {  # what setup_voice downloads into ~/.local/share/claude-deck
@@ -346,8 +352,11 @@ class CodeDrop:
     wrong paths, or when sign-in ends. The code is passed straight to the sign-in and is
     never logged or saved."""
 
-    def __init__(self, submit):
+    def __init__(self, submit, title="Sign in to Claude", prompt="Paste the code Claude showed you after signing in, then tap Send.",
+                 done=("Signed in", "You're signed in on your handheld. You can close this page."),
+                 fail="The code wasn't accepted. Start sign-in again on your handheld.", event="claude_login_drop"):
         self.submit = submit  # async (code) -> {"ok": ...} or {"error": ...}
+        self.title, self.prompt, self.done, self.fail, self.event = title, prompt, done, fail, event
         self.server = None
         self.token = None
         self.url = None
@@ -400,7 +409,7 @@ class CodeDrop:
             elif self.used:
                 status, body = 410, self._page("Already used", "This link has been used. Start sign-in again on your handheld for a new one.")
             elif method == "GET":
-                status, body = 200, self._page("Sign in to Claude", "Paste the code Claude showed you after signing in, then tap Send.", DROP_FORM)
+                status, body = 200, self._page(self.title, self.prompt, DROP_FORM)
             elif method == "POST":
                 n = int(headers.get("content-length") or 0)
                 if not 0 < n <= 4096:
@@ -408,17 +417,17 @@ class CodeDrop:
                 from urllib.parse import parse_qs
                 code = (parse_qs((await asyncio.wait_for(reader.readexactly(n), 10)).decode(errors="replace")).get("code") or [""])[0].strip()
                 if not code:
-                    status, body = 200, self._page("Sign in to Claude", "That was empty. Paste the code and tap Send.", DROP_FORM)
+                    status, body = 200, self._page(self.title, "That was empty. Paste it and tap Send.", DROP_FORM)
                 else:
                     self.used = True
-                    await decky.emit("claude_login_drop", {"phase": "received"})
+                    await decky.emit(self.event, {"phase": "received"})
                     r = await self.submit(code)
                     code = None
                     if r.get("ok"):
-                        status, body = 200, self._page("Signed in", "You're signed in on your handheld. You can close this page.")
+                        status, body = 200, self._page(*self.done)
                     else:
-                        status, body = 200, self._page("That didn't work", "The code wasn't accepted. Start sign-in again on your handheld.")
-                    await decky.emit("claude_login_drop", {"phase": "done", **{k: r.get(k) for k in ("ok", "error", "plan")}})
+                        status, body = 200, self._page("That didn't work", self.fail)
+                    await decky.emit(self.event, {"phase": "done", **{k: r.get(k) for k in ("ok", "error", "plan")}})
                     asyncio.ensure_future(self.stop())
             else:
                 status = 405
@@ -659,6 +668,78 @@ class Plugin:
         except Exception as e:
             return {"error": str(e)}
 
+    def _report_token(self):
+        try:
+            with open(REPORT_TOKEN_FILE) as f:
+                return f.read().strip() or None
+        except OSError:
+            return None
+
+    async def _save_report_token(self, token):
+        token = (token or "").strip()
+        if not token:
+            try:
+                os.remove(REPORT_TOKEN_FILE)
+            except OSError:
+                pass
+            return {"ok": True, "cleared": True}
+        if not re.fullmatch(r"(github_pa[t]_|gh[p]_)[A-Za-z0-9_]{20,255}", token):
+            return {"error": "That doesn't look like a GitHub token. Fine-grained tokens start with github and _pat_."}
+        os.makedirs(os.path.dirname(REPORT_TOKEN_FILE), mode=0o700, exist_ok=True)
+        fd = os.open(REPORT_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(token)
+        return {"ok": True}
+
+    async def set_report_token(self, token):
+        """Settings > Report uploads: save (or, empty, remove) the GitHub token."""
+        return await self._save_report_token(token)
+
+    async def report_token_status(self):
+        return {"configured": bool(self._report_token()), "repo": REPORTS_REPO}
+
+    async def report_token_from_phone(self):
+        """A one-time page on the home Wi-Fi where the phone can paste the token (typing a GitHub
+        token on the handheld's keyboard is painful). Returns its URL for a QR code."""
+        old = getattr(self, "token_drop", None)
+        if old:
+            await old.stop()
+        self.token_drop = CodeDrop(self._save_report_token, title="Claude Deck report uploads",
+                                   prompt="Paste your GitHub token for report uploads, then tap Send. It stays on your handheld.",
+                                   done=("Saved", "Report uploads are on. You can close this page."),
+                                   fail="That didn't look like a GitHub token (fine-grained tokens start with github and _pat_).",
+                                   event="claude_token_drop")
+        url = await self.token_drop.start()
+        return {"url": url} if url else {"error": "Your handheld isn't on a home network the phone can reach."}
+
+    def _upload_report(self, text, name):
+        """PUT reports/<name> in the private reports repo. Returns the file's web address, or raises
+        with a plain reason."""
+        import urllib.error
+        import urllib.request
+        token = self._report_token()
+        if not token:
+            raise RuntimeError("no token")
+        if token in text:
+            raise RuntimeError("the report held the token, so it wasn't uploaded")
+        body = json.dumps({"message": f"Add Claude Deck report {name}",
+                           "content": base64.b64encode(text.encode()).decode()}).encode()
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPORTS_REPO}/contents/reports/{name}",
+                                     data=body, method="PUT",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "claude-deck",
+                                              "Authorization": f"Bearer {token}", "X-GitHub-Api-Version": "2022-11-28"})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=_ssl()) as r:
+                return (json.load(r).get("content") or {}).get("html_url")
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise RuntimeError("GitHub refused the token (it may have expired). Paste a new one in Settings.")
+            if e.code in (403, 404):
+                raise RuntimeError(f"the token can't write to {REPORTS_REPO}. Give it Contents: Read and write on that repo.")
+            raise RuntimeError(f"GitHub answered {e.code}")
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"GitHub wasn't reachable ({e.reason})")
+
     async def build_report(self):
         """Settings > Send report: run a fresh performance check (read-only), then gather it with the
         performance change log into one report for the user to copy. Nothing is uploaded."""
@@ -677,8 +758,15 @@ class Plugin:
             except (OSError, ValueError):
                 pass
             report = deck_tools.build_report(version)
-            return {"text": json.dumps(report, indent=1, default=str), "path": deck_tools.REPORT_FILE,
-                    "changes": len(report.get("changes") or [])}
+            text = json.dumps(report, indent=1, default=str)
+            out = {"text": text, "path": deck_tools.REPORT_FILE, "changes": len(report.get("changes") or [])}
+            if self._report_token():
+                name = time.strftime("%Y-%m-%d_%H%M%S") + ".json"
+                try:
+                    out["uploaded"] = await asyncio.to_thread(self._upload_report, text, name) or f"reports/{name}"
+                except Exception as e:
+                    out["upload_error"] = str(e)
+            return out
         except Exception as e:
             return {"error": str(e)}
 
