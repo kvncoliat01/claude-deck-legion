@@ -375,6 +375,56 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertEqual(self.sm.pick_tab(tabs), "b")
 
 
+class MicBadgeEvents(unittest.TestCase):
+    """v1.0.13: the mic badge shows "Ready" the moment the combo is pressed, then "Listening"."""
+
+    def setUp(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        self.events = []
+        async def emit(name, data=None):
+            self.events.append((name, data))
+        fake.emit = emit
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.main = main
+
+    def plugin(self):
+        p = self.main.Plugin.__new__(self.main.Plugin)
+        p.caption_up, p.ptt_t0, p.ptt_role, p.ptt_shot = False, 0, "ask", None
+        p.speaker = mock.Mock(active=False)
+        p.recorder = mock.Mock(active=False, start=mock.AsyncMock(), stop=mock.AsyncMock(return_value="hi"), cancel=mock.AsyncMock())
+        p.voice_available = mock.AsyncMock(return_value=True)
+        p.stop_speaking = mock.AsyncMock()
+        return p
+
+    def test_hold_emits_ready_then_listening(self):
+        import asyncio
+        p = self.plugin()
+        with mock.patch.object(self.main.deck_tools, "screenshot", mock.AsyncMock(return_value=None)):
+            asyncio.run(self.main.Plugin._ptt_down(p, "ask"))
+        phases = [d["phase"] for n, d in self.events if n == "claude_ptt"]
+        self.assertEqual(phases, ["ready", "listening"])
+        self.assertEqual(self.events[0][1]["role"], "ask")
+
+    def test_dictate_and_tap(self):
+        import asyncio
+        p = self.plugin()
+        asyncio.run(self.main.Plugin._ptt_down(p, "dictate"))
+        self.assertEqual([d["phase"] for n, d in self.events], ["ready", "dictating"])
+        self.events.clear()
+        p = self.plugin()
+        async def tap():
+            t = asyncio.create_task(self.main.Plugin._ptt_down(p, "ask"))
+            await asyncio.sleep(0.05)
+            await self.main.Plugin._ptt_up(p, "ask")
+            await t
+        asyncio.run(tap())
+        self.assertEqual([d["phase"] for n, d in self.events], ["ready", "dismiss"])
+
+
 class Battery(unittest.TestCase):
     def test_finds_system_battery(self):
         tmp = tempfile.mkdtemp()

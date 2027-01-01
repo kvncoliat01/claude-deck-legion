@@ -1103,7 +1103,7 @@ function ChatPage() {
 
 // --- hold-to-talk caption over games ------------------------------------------------------------
 
-type PttPhase = "idle" | "listening" | "dictating" | "typed" | "transcribing" | "thinking" | "answer" | "error";
+type PttPhase = "idle" | "ready" | "listening" | "dictating" | "typed" | "transcribing" | "thinking" | "answer" | "error";
 let ptt: PttPhase = "idle";
 let pttQuestion = "";
 let pttError = "";
@@ -1118,13 +1118,30 @@ function pttSet(phase: PttPhase, hideAfterMs?: number) {
   notify();
 }
 
-function onPtt(ev: { phase: string; text?: string; shot?: string | null }) {
-  if (ev.phase === "listening") {
+let pttRole: "ask" | "dictate" = "ask";
+/** Over a game, when Steam's over-game hook isn't there the mic badge can't show, so a short
+ *  notification with the mic says it instead. */
+function micToast(role: "ask" | "dictate") {
+  if (!Router.MainRunningApp || compositionHook()) return;
+  toaster.toast({ title: role === "dictate" ? "Dictating" : "Listening", body: "Let go of the buttons to send.",
+    icon: <Icon name="mic" size={20} stroke={2.4} color={themeById(theme).accent} />, duration: 2500 } as any);
+}
+
+function onPtt(ev: { phase: string; text?: string; shot?: string | null; role?: string }) {
+  if (ev.phase === "ready") {
+    pttRole = ev.role === "dictate" ? "dictate" : "ask";
     pttQuestion = "";
+    pttSet("ready", 4000);
+  } else if (ev.phase === "listening") {
+    pttQuestion = "";
+    pttRole = "ask";
     pttSet("listening");
+    micToast("ask");
   } else if (ev.phase === "dictating") {
     pttQuestion = "";
+    pttRole = "dictate";
     pttSet("dictating");
+    micToast("dictate");
   } else if (ev.phase === "dictated" && ev.text) {
     pttQuestion = ev.text;
     const ok = typeText(ev.text);
@@ -1226,16 +1243,53 @@ function OverGame() {
   return null;
 }
 
+/** Hold to ask: a mic pinned to the bottom-right corner, over the game. Grey ring: the buttons are
+ *  down and the mic is starting (waiting for you). Filled and pulsing: listening. Dim: got it,
+ *  sending. */
+function MicBadge() {
+  const state = ptt === "ready" ? "waiting" : ptt === "listening" || ptt === "dictating" ? "listening" : ptt === "transcribing" ? "sending" : null;
+  if (!state) return null;
+  const on = state === "listening";
+  return (
+    <Root style={{ position: "fixed", right: "22px", bottom: "22px", zIndex: 99999, pointerEvents: "none" }}>
+      <OverGame />
+      <div className="cd-fade" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+        <div
+          style={{
+            width: "54px", height: "54px", borderRadius: "27px", boxSizing: "border-box",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: on ? v("accent") : `color-mix(in srgb, ${v("bg")} 85%, transparent)`,
+            border: `2px solid ${state === "waiting" ? v("dim") : v("accent")}`,
+            color: on ? v("on-accent") : state === "waiting" ? v("dim") : v("accent"),
+            boxShadow: "0 6px 20px rgba(0,0,0,.5)",
+            animation: on ? "cdRing 1.1s ease-out infinite" : state === "sending" ? "cdCaret 1s steps(1) infinite" : undefined,
+            opacity: state === "sending" ? 0.85 : 1,
+          }}
+        >
+          <Icon name="mic" size={26} stroke={2.2} />
+        </div>
+        <div style={{ fontSize: "11px", fontWeight: 600, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.9)" }}>
+          {state === "waiting" ? "Ready" : state === "sending" ? "Sending" : pttRole === "dictate" ? "Dictating" : "Listening"}
+        </div>
+      </div>
+    </Root>
+  );
+}
+
 function Caption() {
   useStore(false);
   useEffect(pttTick);
   if (ptt === "idle") return null;
+  // While the buttons are held, only the mic badge shows (no text bar), as asked for on the Legion Go S.
+  if (ptt === "ready" || ptt === "listening" || ptt === "dictating") return <MicBadge />;
   // "Notification only": keep just the Listening/Dictating bar, the answer goes out as a toast.
-  if (popup === "toast" && ptt !== "listening" && ptt !== "dictating") return null;
+  if (popup === "toast") return ptt === "transcribing" ? <MicBadge /> : null;
   const answer = ptt === "answer" ? pttAnswer() : "";
   const short = answer.length > 360 ? answer.slice(0, 360).replace(/\s+\S*$/, "") + "…" : answer;
   const needsYou = asks.length > 0 && (ptt === "thinking" || ptt === "answer");
   return (
+    <>
+    {ptt === "transcribing" && <MicBadge />}
     <Root
       style={{
         position: "fixed",
@@ -1254,7 +1308,7 @@ function Caption() {
           boxSizing: "border-box",
           background: `color-mix(in srgb, ${v("bg")} 90%, transparent)`,
           backdropFilter: "blur(12px)",
-          border: `1px solid ${ptt === "listening" || ptt === "dictating" ? v("accent") : v("line")}`,
+          border: `1px solid ${v("line")}`,
           borderRadius: v("r"),
           padding: "14px 18px",
           boxShadow: "0 12px 40px rgba(0,0,0,.45)",
@@ -1267,8 +1321,6 @@ function Caption() {
           <Spark size={20} busy={ptt === "transcribing" || ptt === "thinking" || (ptt === "answer" && running)} />
         </div>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
-          {ptt === "listening" && <Waveform label="Listening… let go to send" />}
-          {ptt === "dictating" && <Waveform label="Dictating… let go to type it" />}
           {ptt === "typed" && (
             <div style={{ color: v("body"), fontSize: "15px", display: "flex", gap: "8px", alignItems: "center" }}>
               <Icon name="check" size={16} color={v("ok")} />
@@ -1305,6 +1357,7 @@ function Caption() {
         </div>
       )}
     </Root>
+    </>
   );
 }
 

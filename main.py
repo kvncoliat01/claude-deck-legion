@@ -1159,6 +1159,8 @@ class Plugin:
             self.ptt_t0 = 0
             await decky.emit("claude_ptt", {"phase": "error", "text": f"Mic unavailable: {e}"})
             return
+        # The mic badge shows at once ("Ready"), before a tap could be told from a hold.
+        await decky.emit("claude_ptt", {"phase": "ready", "role": role})
         await asyncio.sleep(TAP_SECONDS)
         if not self.ptt_t0:
             return  # it was a tap: _ptt_up dismissed instead

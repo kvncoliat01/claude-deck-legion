@@ -3,6 +3,13 @@
 This fork of [Claude Deck](https://github.com/RyanWReid/claude-deck) by Ryan Reid adds Legion Go S
 support. Downloads are in the [updates folder](updates/).
 
+## v1.0.13
+- Hold to ask and dictate now show a mic in the bottom-right corner of the screen, over the game, in place of the "Listening…" text bar:
+  - **Ready** (grey ring): the buttons are down and the mic is starting.
+  - **Listening** or **Dictating** (filled and pulsing): talk now, let go to send.
+  - **Sending** (blinking): Claude got it and is working on it.
+- If this Steam version can't draw over the game, a short notification with the mic shows instead.
+
 ## v1.0.12
 - Version bump only: the same code as v1.0.11, released as v1.0.12.
 
