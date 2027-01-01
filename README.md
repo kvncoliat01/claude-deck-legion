@@ -56,6 +56,8 @@
   your home Wi-Fi where you paste the sign-in code on your phone instead of typing it on the
   handheld. The page only runs while sign-in waits for the code, accepts one code, and closes
   right after (or after 10 minutes). It's plain http on your local network, so use it at home.
+- **Sign out** (Settings): asks first, stops Claude, signs Claude Code out (`claude auth logout`)
+  and removes the plugin's saved long-lived token if you set one. The sign-in card comes back.
 - Claude is told which handheld it's on, so its hardware advice fits the Go S.
 
 On a Steam Deck the plugin works as before.

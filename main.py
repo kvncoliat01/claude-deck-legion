@@ -862,6 +862,31 @@ class Plugin:
         decky.logger.warning("login_finish failed: %s", log)
         return {"error": "That code didn't work. Start again and paste the new code.", "log": log}
 
+    async def sign_out(self):
+        """Sign Claude Code out on this handheld (Settings > Sign out, after the user confirms)."""
+        await self._login_cancel()
+        await self._kill()  # stop the running Claude session first
+        errors = []
+        if os.path.exists(CLAUDE):
+            try:
+                code, out = await self._cmd(CLAUDE, "auth", "logout", timeout=30)
+                if code != 0:
+                    errors.append(_ANSI_RE.sub("", out).strip()[-300:] or f"claude auth logout exited {code}")
+            except Exception as e:
+                errors.append(str(e))
+        try:  # the plugin's own saved long-lived token (claude setup-token), if one was set
+            os.remove(OAUTH_TOKEN_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            errors.append(f"couldn't remove the saved token: {e}")
+        st = await self.setup_status()
+        if st["signed_in"]:
+            decky.logger.warning("sign_out: still signed in (%s)", "; ".join(errors))
+            return {"ok": False, "error": "Claude Code still reports being signed in. " + "; ".join(errors)[:300]}
+        await decky.emit("claude_auth", {"signed_in": False})
+        return {"ok": True}
+
     async def _login_cancel(self):
         drop = getattr(self, "code_drop", None)
         if drop:

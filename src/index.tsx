@@ -33,7 +33,7 @@ import { CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "rea
 import { Ask, AskCard, ghostBtn, primaryBtn } from "./asks";
 import { Icon, IconName, toolIcon } from "./icons";
 import { Markdown } from "./markdown";
-import { SetupCard, SignInBanner, UpdateRow, onAuthEvent, pluginVersion } from "./setup";
+import { SetupCard, SignInBanner, SignOutRow, UpdateRow, onAuthEvent, pluginVersion } from "./setup";
 import { SignInCard, installSignInBridge, pendingSignIns, qrDataUrl } from "./signin";
 import { CSS, THEMES, ThemeId, installFonts, themeById, themeVars, v } from "./theme";
 
@@ -1875,6 +1875,7 @@ function Panel() {
         </PanelSectionRow>
         <Stack gap={8} style={{ padding: "10px 0 4px" }}>
           <UpdateRow />
+          <SignOutRow />
           <Focusable style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, ...wide, padding: "0 14px" }} onClick={continueOnPhone}>
               <Icon name="phone" size={16} />

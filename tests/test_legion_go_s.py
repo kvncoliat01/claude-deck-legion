@@ -286,6 +286,36 @@ class Update(unittest.TestCase):
         self.assertFalse(self.main.UPDATE_ZIP_RE.match("../x.zip"))
 
 
+class SignOut(Update):
+    def test_sign_out(self):
+        p = self.main.Plugin()
+        os.makedirs(os.path.dirname(self.main.OAUTH_TOKEN_FILE), exist_ok=True)
+        with open(self.main.OAUTH_TOKEN_FILE, "w") as f:
+            f.write("tok")
+        calls, events = [], []
+
+        async def cmd(*a, **k):
+            calls.append(a)
+            return 0, ""
+
+        async def emit(*a):
+            events.append(a)
+
+        async def nothing(*a, **k):
+            return None
+
+        self.main.decky.emit = emit
+        with mock.patch.object(p, "_cmd", cmd), mock.patch.object(p, "_kill", nothing), \
+                mock.patch.object(p, "_login_cancel", nothing), \
+                mock.patch.object(p, "setup_status", mock.AsyncMock(return_value={"signed_in": False})), \
+                mock.patch.object(self.main.os.path, "exists", lambda path: True if path == self.main.CLAUDE else os.path.lexists(path)):
+            r = asyncio.run(p.sign_out())
+        self.assertTrue(r["ok"])
+        self.assertEqual(calls, [(self.main.CLAUDE, "auth", "logout")])
+        self.assertFalse(os.path.exists(self.main.OAUTH_TOKEN_FILE))
+        self.assertEqual(events, [("claude_auth", {"signed_in": False})])
+
+
 class CodeDropPage(Update):
     def test_one_code_then_closed(self):
         import urllib.request

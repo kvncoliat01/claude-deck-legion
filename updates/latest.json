@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "zip": "claude-deck-1.0.0.zip",
-  "sha256": "96fb6a2ac3be662ff7fa775a9b2023cfaa33a54899dc65bb953d3d348e7e1642",
-  "notes": "Legion Go S support: hold to ask (Y1 + Y2), dictation (Y1 + View), Check for updates, controller readout, headset mic while held, sign in from your phone, game-named chats."
+  "version": "1.0.1",
+  "zip": "claude-deck-1.0.1.zip",
+  "sha256": "353a910699812a16f4f81f4c6f509066ca539ad8183da9b35e070dea6f644684",
+  "notes": "Adds Sign out in Settings: asks first, stops Claude, signs Claude Code out and removes a saved long-lived token, then shows the sign-in card again."
 }

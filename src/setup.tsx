@@ -1,5 +1,5 @@
 import { addEventListener, callable, removeEventListener, toaster } from "@decky/api";
-import { DialogButton, Focusable, Navigation, TextField } from "@decky/ui";
+import { ConfirmModal, DialogButton, Focusable, Navigation, TextField, showModal } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { ghostBtn, primaryBtn } from "./asks";
 import { Icon } from "./icons";
@@ -350,6 +350,42 @@ export function UpdateRow() {
       {has && update?.notes && <div style={{ fontSize: "11.5px", color: v("dim"), whiteSpace: "pre-wrap", maxHeight: "90px", overflow: "hidden" }}>{update.notes}</div>}
       {note && <div style={{ fontSize: "12px", color: v("dim"), textAlign: "center" }}>{note}</div>}
     </Focusable>
+  );
+}
+
+const signOutCall = callable<[], { ok?: boolean; error?: string }>("sign_out");
+
+/** Settings > Sign out: asks first, stops Claude, signs Claude Code out, and brings back the
+ *  sign-in card. */
+export function SignOutRow() {
+  useSetup();
+  const [busy, setBusy] = useState(false);
+  if (!status?.signed_in) return null;
+  const run = async () => {
+    setBusy(true);
+    const r = await signOutCall().catch((e) => ({ error: String(e) }) as { ok?: boolean; error?: string });
+    setBusy(false);
+    if (r.ok) {
+      status = status ? { ...status, signed_in: false, plan: null } : status;
+      changed();
+      toaster.toast({ title: "Signed out of Claude", body: "Sign in again from the card at the top." });
+      refreshSetup();
+    } else toaster.toast({ title: "Sign out didn't finish", body: r.error ?? "Try again." });
+  };
+  const ask = () =>
+    showModal(
+      <ConfirmModal
+        strTitle="Sign out of Claude?"
+        strDescription="This stops the current reply and signs Claude Code out on this handheld. Your chats stay. You can sign in again any time."
+        strOKButtonText="Sign out"
+        onOK={run}
+      />,
+    );
+  return (
+    <DialogButton className="cd-btn" style={{ ...ghostBtn, width: "100%", boxSizing: "border-box", justifyContent: "center" }} onClick={ask} disabled={busy}>
+      <Icon name="x" size={16} />
+      {busy ? "Signing out…" : "Sign out"}
+    </DialogButton>
   );
 }
 
