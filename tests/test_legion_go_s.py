@@ -695,6 +695,22 @@ class ReportUploads(unittest.TestCase):
         asyncio.run(self.p.set_report_token(""))
         self.assertFalse(asyncio.run(self.p.report_token_status())["configured"])
 
+    def test_remote_debug_status_and_toggle(self):
+        calls = []
+        answers = {("systemctl", "is-active", "sshd"): "active", ("systemctl", "is-enabled", "sshd"): "enabled"}
+        async def run(*cmd, timeout=20):
+            calls.append(cmd)
+            if cmd[0] == "passwd":
+                return 0, f"{cmd[2]} NP 2027-01-01 0 99999 7 -1", ""
+            return 0, answers.get(cmd, ""), ""
+        self.p._run = run
+        with mock.patch.object(self.main, "_lan_ip", lambda: "192.168.1.20"):
+            st = asyncio.run(self.p.set_remote_debug(False))
+        self.assertIn(("systemctl", "disable", "--now", "sshd"), calls)
+        self.assertEqual(st["ip"], "192.168.1.20")
+        self.assertFalse(st["has_password"])
+        self.assertTrue(st["on"])
+
     def test_upload_goes_to_private_repo_and_never_carries_token(self):
         tok = "github_" + "pat_" + "B" * 40
         asyncio.run(self.p.set_report_token(tok))

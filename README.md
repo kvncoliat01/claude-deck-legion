@@ -122,6 +122,8 @@ shown. After that, an FPS cap Claude sets also shows on the slider.
 **Performance check.** If a performance setting doesn't stick, tap Performance check in Settings.
 
 **Send report.** Every performance change Claude makes is logged: what was asked, what it tried, and what Steam and gamescope read back. Tap Send report in Settings and the log, a fresh performance check and the FPS slider teaching go to your clipboard as one report, also saved to `~/.local/share/claude-deck/report.json`. To have reports uploaded too, open Settings > Report uploads and paste a GitHub fine-grained token (scan the QR code to paste it from your phone). Reports go to `reports/` in the private repo named in `REPORTS_REPO` in `main.py`; change it to your own private repo if you use this fork. Make the token at GitHub > Settings > Developer settings > Fine-grained tokens: Repository access "Only select repositories" with just that repo, and Permissions > Contents: Read and write. The token stays on the handheld and never goes into a report. Nothing is uploaded, and tokens and personal details are left out.
+
+**Remote debug (SSH).** For testing only: turns SteamOS's SSH server on so a PC on your home network can connect, and shows the address. It's off by default; turn it off when you're done. Claude Deck never sets or stores a password, so set one once with `passwd` in Konsole (Desktop Mode).
 Claude shows what Steam reports for the running game's profile and saves it to
 `~/.local/share/claude-deck/perf-check.json`, so the problem can be looked into.
 

@@ -543,6 +543,32 @@ async function continueOnPhone() {
   showPhoneQr(r.url);
 }
 
+const remoteDebugStatus = callable<[], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("remote_debug_status");
+const setRemoteDebug = callable<[on: boolean], { on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>("set_remote_debug");
+
+/** Settings > Remote debug (SSH): testing only. Off by default; turning it off stops and disables sshd. */
+function RemoteDebugRow() {
+  const [st, setSt] = useState<{ on?: boolean; ip?: string | null; user?: string; has_password?: boolean; error?: string }>({});
+  useEffect(() => {
+    remoteDebugStatus().then(setSt, () => setSt({ error: "unavailable" }));
+  }, []);
+  const desc = st.error
+    ? `Not available: ${st.error}`
+    : st.on
+      ? `On. From your PC: ssh ${st.user ?? "deck"}@${st.ip ?? "this handheld's address"}.${st.has_password ? "" : " No password is set yet: in Desktop Mode, open Konsole and run passwd once."} Turn it off when you're done testing.`
+      : "For testing only. Opens SSH on your home network so a PC can watch Steam live. Off when you're done.";
+  return (
+    <PanelSectionRow>
+      <ToggleField label="Remote debug (SSH)" description={desc} checked={!!st.on} disabled={!!st.error && st.error === "unavailable"}
+        onChange={async (on) => {
+          const r = await setRemoteDebug(on);
+          setSt(r);
+          if (r.error) toaster.toast({ title: "Remote debug", body: `Couldn't turn it ${on ? "on" : "off"}: ${r.error}` });
+        }} />
+    </PanelSectionRow>
+  );
+}
+
 const buildReportCall = callable<[], { text?: string; path?: string; changes?: number; uploaded?: string; upload_error?: string; error?: string }>("build_report");
 const setReportTokenCall = callable<[token: string], { ok?: boolean; error?: string }>("set_report_token");
 const reportTokenStatus = callable<[], { configured: boolean; repo: string }>("report_token_status");
@@ -2304,6 +2330,7 @@ function Panel() {
           />
         </PanelSectionRow>
         )}
+        {!out && <RemoteDebugRow />}
         <PanelSectionRow>
           <ToggleField
             label="A chat per game"
