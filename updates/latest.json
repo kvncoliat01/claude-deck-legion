@@ -1,6 +1,6 @@
 {
-  "version": "1.0.11",
-  "zip": "claude-deck-1.0.11.zip",
-  "sha256": "d1a18969e6c3295f6e7a6b2443044e54c30afea612cc0bff79466a82f2fe8267",
-  "notes": "FPS cap and TDP changes count only once Steam confirms them, with an automatic fallback to a direct settings update. Any FPS cap from 10 works with VRR on. Refresh rate changes are reported as unavailable on the Legion Go S."
+  "version": "1.0.12",
+  "zip": "claude-deck-1.0.12.zip",
+  "sha256": "9f7b22cd9e852215516658116c0ea7c20e4ed774292371d05f37d6ac3d6f69c0",
+  "notes": "Version bump of v1.0.11: FPS cap and TDP changes count only once Steam confirms them, with an automatic fallback; any FPS cap from 10 with VRR on."
 }
