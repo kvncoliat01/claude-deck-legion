@@ -6,7 +6,7 @@ support. Downloads are in the [updates folder](updates/).
 ## v1.0.21
 - The FPS slider now follows Claude's cap on the Legion Go S (Kevin confirmed on v1.0.20: 90 FPS in the game and on the slider).
 - After switching games, SteamOS can keep the last game's TDP limit in the hardware while Steam shows the new one (Silksong showed 15 W, the Legion stayed at 11). Claude now checks the hardware too: if you ask for the limit Steam already shows and the hardware differs, it switches the limit off and on so it really applies. Claude also mentions the mismatch when it sees one.
-- Claude stops cleanly when Decky restarts after Claude has been used. A message sent while Decky was stopping blocked everything until Decky force-closed it.
+- Claude stops cleanly when Decky restarts after Claude has been used, within about 2 seconds. It asks Claude's process to close right away, sends nothing to Decky while it stops, and a timer on its own thread ends anything left after 2 seconds, even if the rest of the plugin has stalled.
 - Steam saves the TDP limit per game, so Claude always says which game a TDP limit applies to, or that it went into the general profile that every game without its own profile uses.
 - Claude no longer runs its own command to check the power limit after a TDP change, which needed an extra approval. The change's result already includes it.
 - Y1 + A and Y1 + B do nothing for the first 1.5 seconds after an approval appears, so a second press meant for the previous approval can't answer the next one (Kevin saw one allowed a second after it showed). The card says "One moment" until the buttons are ready.

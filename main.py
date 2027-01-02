@@ -456,13 +456,28 @@ class CodeDrop:
 APPROVAL_GUARD_S = 1.5
 
 
-def _exit_backstop(delay):
-    """After Claude stops, end the plugin's process if it's still here `delay` s later, so Decky never
-    has to force-close it (a leftover thread can keep Python from exiting)."""
+def _exit_backstop(delay, kids=lambda: [], why="unload: ended by backstop"):
+    """End the plugin's process `delay` s from now if it's still here, killing its child processes first,
+    so Decky never has to force-close it. Runs on its own thread, so it works even when the event loop
+    has stalled (test15: the loop stopped after the first await in _unload; Kevin, Jan 2)."""
+    import signal
     import threading
 
     def go():
         try:
+            for p in kids():
+                try:
+                    if p is not None and p.returncode is None:
+                        p.kill()
+                except Exception:
+                    try:
+                        os.kill(p.pid, signal.SIGKILL)
+                    except Exception:
+                        pass
+            try:
+                decky.logger.info(why)
+            except Exception:
+                pass
             import logging
             logging.shutdown()
         finally:
@@ -471,6 +486,7 @@ def _exit_backstop(delay):
     t = threading.Timer(delay, go)
     t.daemon = True
     t.start()
+    return t
 
 
 def _version_tuple(v):
@@ -584,12 +600,22 @@ class Plugin:
         # Decky sends SIGTERM and kills the plugin 5 s later. Its own shutdown runs this, then stops the
         # loop and exits, but Python then waits for any leftover thread (a download, a slow helper), and
         # test4's 3.5 s limit on these steps alone still missed Decky's 5 s (Kevin's installs, Jan 1).
-        # So the steps share 2.5 s, each is timed in the log, and a backstop ends the process 1 s after.
+        # So the steps share 2.5 s and each is timed in the log; the backstop below ends the process at 2 s.
         t0 = time.time()
         try:
             self.input_block.release("Claude stopped")
         except Exception:
             pass
+        # Kevin (Jan 2): test15 still stopped after the first await (no timeout line), so nothing below
+        # may depend on the event loop. Before any await: ask Claude to close, and start a 2 s timer on
+        # its own thread that kills whatever is left and ends the plugin.
+        try:
+            if self.proc is not None and self.proc.returncode is None:
+                self.stopping = True
+                self.proc.terminate()
+        except Exception:
+            pass
+        _exit_backstop(2.0, lambda: [self.proc, getattr(self.recorder, "proc", None), getattr(self.speaker, "proc", None)])
 
         async def timed(name, coro):
             t = time.time()
@@ -611,7 +637,6 @@ class Plugin:
             except Exception:
                 pass
         decky.logger.info("unload: done in %.1f s", time.time() - t0)
-        _exit_backstop(1.0)
 
     # --- persistence ---------------------------------------------------------
     def _load(self):

@@ -1023,6 +1023,61 @@ class UnloadAndContext(unittest.TestCase):
         self.assertLess(time.time() - t, 1.0)
         self.assertEqual(sent, [])
 
+    def _run_unload(self, stall):
+        """Runs _unload in a child Python with a real Claude stand-in that ignores SIGTERM."""
+        import subprocess
+        script = r"""
+import asyncio, os, sys, tempfile, time, types
+from unittest import mock
+fake = types.ModuleType("decky")
+fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = sys.argv[1], tempfile.mkdtemp(), tempfile.mkdtemp()
+fake.logger = mock.Mock()
+fake.logger.info = lambda *a: print("LOG", a[0] % a[1:] if len(a) > 1 else a[0], flush=True)
+async def emit(*a): pass
+fake.emit = emit
+sys.modules["decky"] = fake
+sys.path.insert(0, sys.argv[1])
+import main, deck_tools as dt
+stall = sys.argv[2] == "stall"
+async def go():
+    p = main.Plugin.__new__(main.Plugin)
+    p.proc = await asyncio.create_subprocess_exec("bash", "-c", "trap '' TERM; sleep 60", stdin=asyncio.subprocess.PIPE)
+    print("KID", p.proc.pid, flush=True)
+    p.stopping = False
+    p.input_block = dt.InputBlocker(None, ioctl=lambda *a: None, find=lambda: [])
+    async def stop():
+        await asyncio.sleep(0)
+        if stall:
+            time.sleep(30)  # the loop stalls right after the first await
+    async def quick(): return None
+    p.chords = types.SimpleNamespace(stop=stop)
+    p.recorder = types.SimpleNamespace(cancel=quick, proc=None)
+    p.speaker = types.SimpleNamespace(stop=quick, proc=None)
+    await p._unload()
+    time.sleep(30)  # like Python waiting on a leftover thread
+asyncio.run(go())
+"""
+        t = time.time()
+        out = subprocess.run([sys.executable, "-c", script, ROOT, "stall" if stall else "ok"], capture_output=True, text=True, timeout=20).stdout
+        took = time.time() - t
+        kid = int(out.split("KID ")[1].split()[0])
+        time.sleep(0.3)
+        alive = os.path.exists(f"/proc/{kid}") and open(f"/proc/{kid}/stat").read().split()[2] != "Z"
+        return out, took, alive
+
+    def test_unload_backstop_with_claude_running(self):
+        out, took, alive = self._run_unload(stall=False)
+        self.assertLess(took, 4.5)
+        self.assertIn("unload: ended by backstop", out)
+        self.assertFalse(alive)
+
+    def test_unload_backstop_when_the_loop_stalls(self):
+        out, took, alive = self._run_unload(stall=True)
+        self.assertLess(took, 4.5)
+        self.assertIn("unload: ended by backstop", out)
+        self.assertNotIn("unload: done", out)
+        self.assertFalse(alive)
+
     def test_context_says_when_tdp_differs(self):
         main, fake, sent = self._plugin()
         p = main.Plugin.__new__(main.Plugin)
@@ -1106,8 +1161,8 @@ class BlockGameInput(unittest.TestCase):
     def test_unload_is_bounded(self):
         src = open(os.path.join(ROOT, "main.py")).read()
         i = src.index("async def _unload")
-        self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 2000])
-        self.assertIn("_exit_backstop(1.0)", src[i:i + 2000])
+        self.assertIn("asyncio.wait_for(asyncio.gather(", src[i:i + 4000])
+        self.assertIn("_exit_backstop(2.0,", src[i:i + 4000])
 
 
 class DockyAndTdpRange(unittest.TestCase):
