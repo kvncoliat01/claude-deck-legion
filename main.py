@@ -445,6 +445,10 @@ class CodeDrop:
             writer.close()
 
 
+# Seconds after an approval card appears before Y1 + A / Y1 + B answer it (v1.0.21, Kevin's ask).
+APPROVAL_GUARD_S = 1.5
+
+
 def _exit_backstop(delay):
     """After Claude stops, end the plugin's process if it's still here `delay` s later, so Decky never
     has to force-close it (a leftover thread can keep Python from exiting)."""
@@ -986,6 +990,12 @@ class Plugin:
         if not cards:
             return
         card = cards[0]
+        # Kevin (Jan 2): a second Y1 + A meant for the previous card allowed the next one about a
+        # second after it appeared. So the chord does nothing for APPROVAL_GUARD_S after a card shows.
+        age = time.time() - card.get("ts", 0)
+        if age < APPROVAL_GUARD_S:
+            decky.logger.info("approval %s: Y1 + %s ignored, the card appeared %.1f s ago", card["id"][-6:], "A" if which == "allow" else "B", age)
+            return
         decky.logger.info("approval %s by controller (Y1 + %s)", which, "A" if which == "allow" else "B")
         await self.answer(card["id"], which)
 

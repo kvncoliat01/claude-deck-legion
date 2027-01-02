@@ -930,6 +930,38 @@ class ApprovalWaitsForPanel(unittest.TestCase):
         self.assertIn('"approval %s answered', src)
 
 
+class ApprovalGuard(unittest.TestCase):
+    """test13: a second Y1 + A meant for the previous card allowed the next one a second after it showed."""
+
+    def test_ignored_right_after_the_card_appears(self):
+        import time as _t
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        self.assertEqual(main.APPROVAL_GUARD_S, 1.5)
+        p = main.Plugin.__new__(main.Plugin)
+        p.approval_buttons = dt.ApprovalButtons()
+        answered = []
+        async def answer(rid, d, answers=None):
+            answered.append((rid, d))
+        p.answer = answer
+        p.asks = {"r2": {"id": "r2", "kind": "tool", "ts": _t.time()}}
+        asyncio.run(p._approval_keys(0x80, 0x200))   # 0 s after it appeared: ignored
+        asyncio.run(p._approval_keys(0, 0))
+        self.assertEqual(answered, [])
+        p.asks["r2"]["ts"] = _t.time() - 2
+        asyncio.run(p._approval_keys(0x80, 0x200))
+        self.assertEqual(answered, [("r2", "allow")])
+
+    def test_cards_show_when_buttons_are_ready(self):
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn("const APPROVAL_GUARD_MS = 1500;", src)
+        self.assertEqual(src.count("useButtonsReady(ask)"), 2)
+
+
 class BlockGameInput(unittest.TestCase):
     """test4: the Y1 + A press also reached the game; the virtual gamepad is grabbed while the card is up."""
 
@@ -1072,7 +1104,7 @@ class ApprovalByController(unittest.TestCase):
             answered.append((rid, d))
         p.answer = answer
         asyncio.run(p._approval_keys(0x80, 0x200))   # held with no card
-        p.asks = {"r1": {"id": "r1", "kind": "tool", "ts": 1}, "q": {"id": "q", "kind": "question", "ts": 0}}
+        p.asks = {"r1": {"id": "r1", "kind": "tool", "ts": 1}, "q": {"id": "q", "kind": "question", "ts": 0}}  # long ago
         asyncio.run(p._approval_keys(0x80, 0x200))   # still held: no answer
         self.assertEqual(answered, [])
         asyncio.run(p._approval_keys(0, 0))

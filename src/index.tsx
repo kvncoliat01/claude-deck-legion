@@ -335,6 +335,7 @@ function AskOverGame() {
     const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-deny]")?.focus(), 60);
     return () => clearTimeout(t);
   }, [ask?.id]);
+  const ready = useButtonsReady(ask);
   const inMenu = !!ask && panelAsk === ask.id;
   const showing = !!ask && askPopup && !inMenu;
   useStoreComposition(2 /* Overlay with input */, showing, `approval ${ask?.id.slice(-6) ?? ""}`);
@@ -380,7 +381,7 @@ function AskOverGame() {
               Allow
             </DialogButton>
           </Focusable>
-          <div style={{ fontSize: "13px", color: v("body"), fontWeight: 600 }}>Hold Y1 and press A to allow. Hold Y1 and press B to deny.</div>
+          <div style={{ fontSize: "13px", color: v("body"), fontWeight: 600 }}>{ready ? "Ready: hold Y1 and press A to allow, or Y1 and B to deny." : "One moment before the buttons answer…"}</div>
           <div style={{ fontSize: "12px", color: v("dim") }}>You can also answer in the Claude panel.</div>
         </Stack>
       </div>
@@ -420,6 +421,23 @@ function showWaitingAsks(why: string) {
   if (shown) notify();
 }
 
+/** The controller buttons answer a card only 1.5 s after it appears (backend APPROVAL_GUARD_S), so
+ *  a press meant for the previous card can't answer it. True once they do. */
+const APPROVAL_GUARD_MS = 1500;
+function useButtonsReady(ask?: Ask): boolean {
+  const since = ask ? ((ask as any).ts ? (ask as any).ts * 1000 : Date.now()) : 0;
+  const [ready, setReady] = useState(() => !!ask && Date.now() - since >= APPROVAL_GUARD_MS);
+  useEffect(() => {
+    if (!ask) return;
+    const left = APPROVAL_GUARD_MS - (Date.now() - since);
+    setReady(left <= 0);
+    if (left <= 0) return;
+    const t = setTimeout(() => setReady(true), left);
+    return () => clearTimeout(t);
+  }, [ask?.id]);
+  return ready;
+}
+
 /** v1.0.21-test8: on the Legion, Steam's over-game hook isn't found, so the pop-up over the game only
  *  showed while a notification kept Steam's layer up, and Kevin asked for no notifications while an
  *  approval waits. So there, the approval opens the Quick Access menu on Claude's panel instead: Steam
@@ -450,6 +468,7 @@ function closeAskInMenu(id: string) {
 
 function PanelAsk() {
   const ask = asks.find((a) => a.id === panelAsk);
+  const ready = useButtonsReady(ask);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const t = setTimeout(() => box.current?.querySelector<HTMLElement>("[data-cd-hint]")?.focus(), 80);
@@ -471,7 +490,7 @@ function PanelAsk() {
               press the focused button (the chord and Steam's A would race). Tap or move down to the buttons. */}
           <Focusable {...({ onCancel: () => answer(ask.id, "deny"), onCancelButton: () => answer(ask.id, "deny") } as any)}>
             <DialogButton className="cd-btn" style={{ ...ghostBtn, width: "100%", border: "none", fontSize: "13px" }} onClick={() => {}} {...({ autoFocus: true, "data-cd-hint": "1" } as any)}>
-              Hold Y1 and press A to allow, or Y1 and B to deny
+              {ready ? "Ready: hold Y1 and press A to allow, or Y1 and B to deny" : "One moment before the buttons answer…"}
             </DialogButton>
           </Focusable>
           <Focusable style={{ display: "flex", gap: "8px" }} {...({ onCancel: () => answer(ask.id, "deny"), onCancelButton: () => answer(ask.id, "deny") } as any)}>

@@ -5,6 +5,7 @@ support. Downloads are in the [updates folder](updates/).
 
 ## v1.0.21
 - The FPS slider now follows Claude's cap on the Legion Go S (Kevin confirmed on v1.0.20: 90 FPS in the game and on the slider).
+- Y1 + A and Y1 + B do nothing for the first 1.5 seconds after an approval appears, so a second press meant for the previous approval can't answer the next one (Kevin saw one allowed a second after it showed). The card says "One moment" until the buttons are ready.
 - Approve with the controller. Over a game, the Allow or Deny pop-up showed but taps went through to the game. Now hold Y1 and press A to allow, or hold Y1 and press B to deny. The back paddle has to be held, so a plain A or B meant for the game never answers it, and only a press made after the pop-up appears counts. The pop-up says so. Questions and plans still wait in the Claude panel.
 - If an approval comes while the Claude panel is open, its pop-up now shows as soon as the panel closes, so a change never sits waiting with no pop-up. The Decky log now says when an approval arrives, when its pop-up shows and why one didn't.
 - Fixed the real reason the pop-up didn't show over games: the game's own library page, which stays open behind a running game, counted as looking at Claude, so every approval (and its notification) waited in the panel. Over a game the pop-up now always shows, even with the panel open; answering either one closes both.
