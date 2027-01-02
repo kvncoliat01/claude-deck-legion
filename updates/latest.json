@@ -1,6 +1,6 @@
 {
-  "version": "1.0.20",
-  "zip": "claude-deck-1.0.20.zip",
-  "sha256": "4a9061fbec087a334fa91786ee5358bb4fab0ae9b37aa1e28967299175f53cd1",
-  "notes": "Teach the FPS slider learns the slider's own save, so Claude's FPS cap moves the slider too. SSH one-time setup is a short command, from your PC when SSH is on."
+  "version": "1.0.21",
+  "zip": "claude-deck-1.0.21.zip",
+  "sha256": "eb07df110feb60f2a0f99cd77af50f526521f3463a289e98a4fd0de8cfae8ffa",
+  "notes": "Approve over a game with Y1 + A (allow) or Y1 + B (deny); the approval opens in Quick Access and the game gets no buttons while it waits. TDP and FPS caps set the way Quick Access does on the Legion Go S, with a 5-33 W range. Faster, cleaner restarts."
 }
