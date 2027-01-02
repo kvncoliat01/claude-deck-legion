@@ -221,6 +221,8 @@ def _system_prompt():
                  "(hardware_tdp_watts, read from the firmware after the change), and get_performance shows it "
                  "too. Don't check it separately with Bash or any other command, before, during or after the "
                  "change: each extra check needs its own approval from the user."
+                 "\n- FPS cap: when set_performance's result has a tdp_note, a TDP limit is on that can hold the FPS "
+                 "below the cap (at 11 W a game can stay near 60 FPS with no cap), so mention it."
                  "\n- Steam saves the TDP limit per game. Whenever you set or report a TDP limit, say which "
                  "game it applies to by name (set_performance's applies_to). If the game has no profile of its "
                  "own, say that it went into the general profile, which every game without its own profile uses.")

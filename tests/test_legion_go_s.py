@@ -259,6 +259,12 @@ globalThis.SteamClient = { System: { Perf: { RegisterForStateChanges: (cb) => { 
 // Shape of the Legion Go S report (perf-check.json, Jan 1 2027): default profile 769, VRR on.
 const pa = { fps_limit: 50, is_fps_limit_enabled: true, is_vrr_enabled: mode === "vrr", tdp_limit: 16, is_tdp_limit_enabled: false };
 globalThis.settingsStore = { settings: mode === "settingstdp" ? { steamos_tdp_limit_enabled: false, steamos_tdp_limit: 16 } : {} };
+if (mode === "legionfps" || mode === "legionfps_nostore") {
+  // Kevin's read (Jan 2): the Quick Access FPS slider and switch are these client settings.
+  globalThis.settingsStore = { settings: {}, m_ClientSettings: { gamescope_enable_app_target_framerate: true, gamescope_app_target_framerate: 60,
+      gamescope_disable_framelimit: true, steamos_tdp_limit_enabled: true, steamos_tdp_limit: 11 },
+    GetClientSetting(k) { const self = this; return [this.m_ClientSettings[k], function (v) { calls.push(["client", k, v]); setTimeout(() => { self.m_ClientSettings = { ...self.m_ClientSettings, [k]: v }; }, 30); }]; } };
+}
 if (mode === "legiontdp") {
   // The Legion's Steam (PC session, Jan 1): settings is empty, the values live in m_ClientSettings,
   // and the store writes them itself.
@@ -291,7 +297,7 @@ const store = { msgSettingsPerApp: pa,
 SteamClient.System.Perf.UpdateSettings = (b64) => { const d = JSON.parse(Buffer.from(b64, "base64").toString());
   calls.push(["update", d]); if (mode !== "nosend" && mode !== "ignore") { Object.assign(pa, d); tell(); } };
 if (mode === "setterdead" || mode === "nosend") { store.SetFPSLimit = (a, b) => calls.push(["fps", a, b]); store.SetFPSLimitEnabled = (a) => calls.push(["on", a]); }
-if (mode !== "dfl" && mode !== "none") window.SystemPerfStore = store;
+if (mode !== "dfl" && mode !== "none" && mode !== "legionfps_nostore") window.SystemPerfStore = store;
 if (mode === "dfl") window.DFL = { findModuleExport: (t) => [{}, function f() {}, store].find(e => { try { return t(e); } catch { return false; } }) };
 eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify({ r: JSON.parse(r), calls })), e => console.log(JSON.stringify({ err: e.message, calls })));
 """
@@ -360,6 +366,28 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         res = self.run_js("legiontdp", self.expr("set_performance", {"tdp_watts": 11, "_hw_tdp": 11, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
         self.assertEqual(res["r"]["applied"], ["tdp (already set)"])
 
+    def fps_expr(self, args):
+        self.expr("get_performance", {})
+        sm = self.sm
+        return ("(async () => {" + sm.PRELUDE + "\nconst ARGS = " + json.dumps(args) + ";\n"
+                + "const __v = await (async () => {\n" + sm.FPS_SETTINGS_JS + "\n})();\nreturn JSON.stringify(__v);\n})()")
+
+    def test_fps_cap_by_steam_settings(self):
+        """test17: on the Legion the slider is gamescope_app_target_framerate, the switch gamescope_disable_framelimit."""
+        res = self.run_js("legionfps_nostore", self.fps_expr({"fps_limit": 45, "_wait_ms": 500}))
+        self.assertEqual(res["calls"], [["client", "gamescope_app_target_framerate", 45], ["client", "gamescope_disable_framelimit", False]])
+        self.assertEqual((res["r"]["verified"], res["r"]["now"]["cap"]), (True, 45))
+        self.assertIn("11 W TDP limit is on", res["r"]["tdp_note"])
+        res = self.run_js("legionfps", self.fps_expr({"fps_limit": 0, "_wait_ms": 500}))
+        self.assertEqual(res["r"]["already_set"], True)  # the limit was already off
+        res = self.run_js("global", self.fps_expr({"fps_limit": 45}))
+        self.assertEqual(res["r"], {"mode": "old"})
+
+    def test_get_performance_reads_the_new_fps_settings(self):
+        res = self.run_js("legionfps_nostore", self.expr("get_performance", {}))
+        self.assertEqual((res["r"]["fps"]["enabled"], res["r"]["fps"]["cap"]), (False, None))
+        self.assertIn("no FPS cap", res["r"]["fps"]["note"])
+
     def test_result_names_the_profile(self):
         res = self.run_js("settingstdp", self.expr("set_performance", {"tdp_watts": 12, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
         self.assertIn("general profile", res["r"]["applies_to"])
@@ -374,9 +402,14 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertIn(["client", "steamos_tdp_limit", 12], res["calls"])
         self.assertEqual((res["r"]["now"]["tdp_watts"], res["r"]["now"]["tdp_enabled"]), (12, True))
 
+    def test_deck_context_reads_the_new_fps_settings(self):
+        src = open(os.path.join(ROOT, "src", "index.tsx")).read()
+        self.assertIn("st.gamescope_enable_app_target_framerate === true", src)
+        self.assertIn('st.gamescope_disable_framelimit !== false ? "no FPS cap"', src)
+
     def test_deck_context_reads_steams_tdp_switch(self):
         src = open(os.path.join(ROOT, "src", "index.tsx")).read()
-        self.assertIn("tdpContext(p)", src)
+        self.assertIn("tdpContext(p || {})", src)
         self.assertIn("ss?.m_ClientSettings || ss?.clientSettings || ss?.settings", src)
 
     def test_tdp_profile_route_without_settings_keys(self):
@@ -495,6 +528,8 @@ class GamescopeFpsCap(unittest.TestCase):
         vals = list(gs_values)
         set_calls = []
         async def cdp(body, args):
+            if body == sm.FPS_SETTINGS_JS:
+                return '{"mode": "old"}'  # Steam without the Legion's frame-limit settings
             if store_raises:
                 raise RuntimeError(store_raises)
             self.assertTrue(args.get("_fps_soft"))

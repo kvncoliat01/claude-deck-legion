@@ -116,6 +116,17 @@ const tdpNow = (pa) => {
   }
   return { source: "none found", enabled: null, watts: null };
 };
+// The FPS cap on the Legion's Steam (Kevin's read, Jan 2): with gamescope_enable_app_target_framerate on,
+// the Quick Access slider is gamescope_app_target_framerate and its switch is gamescope_disable_framelimit.
+// The older per-app fps_limit and GAMESCOPE_FPS_LIMIT don't follow there.
+const fpsUsesSettings = () => steamSettings().gamescope_enable_app_target_framerate === true;
+const fpsNow = () => {
+  const st = steamSettings();
+  const off = st.gamescope_disable_framelimit !== false;
+  return { source: "Steam's frame limit (Quick Access)", enabled: !off, cap: off ? null : Number(st.gamescope_app_target_framerate),
+           saved_cap: Number(st.gamescope_app_target_framerate), note: off ? "the frame limit is off, so there's no FPS cap" : undefined };
+};
+const tdpHoldsFps = () => { const t = tdpNow(); return t.enabled ? `A ${t.watts} W TDP limit is on, which can hold the FPS below the cap.` : undefined; };
 const runningApps = () => (window.SteamUIStore && window.SteamUIStore.RunningApps) || [];
 const SHORTCUT = 1073741824;
 const appOverview = (id) => {
@@ -291,6 +302,7 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
          per_app: p?.msgSettingsPerApp, global: p?.msgSettingsGlobal, limits: p?.msgLimits, state: p?.msgState,
          // v1.0.21: the TDP Steam uses, from where Steam keeps it on this handheld (see tdpNow).
          tdp: tdpNow(p?.msgSettingsPerApp),
+         ...(fpsUsesSettings() ? { fps: { ...fpsNow(), tdp_note: tdpHoldsFps() }, fps_note: "per_app.fps_limit is an older copy that Quick Access doesn't use here" } : {}),
          ...(tdpUsesSettings() && p?.msgLimits ? { tdp_note: "limits.tdp_limit_min/max belong to the profile's older TDP fields; the real range is in tdp_range" } : {}) };
 """,
     },
@@ -1214,6 +1226,46 @@ def _with_hardware_tdp(text, args, wait=3.0, read=None):
     return json.dumps(data)
 
 
+FPS_SETTINGS_JS = r"""
+if (!fpsUsesSettings()) return { mode: "old" };
+const v = Number(ARGS.fps_limit);
+const want = () => { const f = fpsNow(); return v > 0 ? f.enabled && f.cap === v : !f.enabled; };
+const before = fpsNow();
+if (want()) return { mode: "settings", verified: true, already_set: true, fps_limit: v, now: before, tdp_note: tdpHoldsFps() };
+if (v > 0) {
+  if (Number(steamSettings().gamescope_app_target_framerate) !== v) await setSetting("gamescope_app_target_framerate", v);
+  if (steamSettings().gamescope_disable_framelimit !== false) await setSetting("gamescope_disable_framelimit", false);
+} else {
+  await setSetting("gamescope_disable_framelimit", true);
+}
+for (let t = 0; t <= (ARGS._wait_ms || 3000) && !want(); t += 100) await sleep(100);
+const now = fpsNow();
+if (!want()) throw new Error(`The FPS cap didn't take: Steam's frame limit still shows ${now.enabled ? now.cap + " FPS" : "no cap"}. Set it in Quick Access > Performance.`);
+return { mode: "settings", verified: true, fps_limit: v, before, now, route: "Steam's frame limit settings (as Quick Access sets them)", tdp_note: tdpHoldsFps() };
+"""
+
+
+def _fps_by_settings(t, args):
+    """On Steam builds where Quick Access's FPS slider is gamescope_app_target_framerate (the Legion Go S),
+    set the cap there only, without the performance store. Returns the tool result, or None for the
+    older routes."""
+    try:
+        text = asyncio.run(cdp_eval(FPS_SETTINGS_JS, args))
+    except Exception as e:
+        return f"{type(e).__name__}: {e}", True
+    r = json.loads(text or "null") or {}
+    if r.get("mode") != "settings":
+        return None
+    rest = {k: v for k, v in args.items() if k != "fps_limit" and not k.startswith("_")}
+    if rest:  # other changes in the same call (TDP, refresh, profile) go the usual way
+        try:
+            more = asyncio.run(cdp_eval(t["js"], dict(args, fps_limit=None)))
+            r["other_changes"] = json.loads(more or "null")
+        except Exception as e:
+            return f"The FPS cap is set ({r.get('fps_limit')}), but the other changes failed: {type(e).__name__}: {e}", True
+    return json.dumps(r, default=str)[:MAX_OUTPUT], False
+
+
 def set_fps_limit(t, args):
     """The FPS cap that gamescope (Game Mode's compositor) enforces on the game is its own frame
     limiter, set through the GAMESCOPE_FPS_LIMIT root property (gamescope's steamcompmgr.cpp). On
@@ -1221,6 +1273,9 @@ def set_fps_limit(t, args):
     store can't be trusted to tell. So: update Steam's settings as the Quick Access menu does (best
     effort), then set gamescope's limiter and read it back; gamescope's value decides success."""
     v = int(args["fps_limit"])
+    done = _fps_by_settings(t, args)
+    if done is not None:
+        return done
     store, store_error = None, None
     try:
         store = json.loads(asyncio.run(cdp_eval(t["js"], dict(args, _fps_soft=True))) or "null")

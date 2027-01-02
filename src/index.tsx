@@ -576,16 +576,19 @@ function deckContext(): Record<string, string> {
   try {
     const app = Router.MainRunningApp;
     ctx["Running game"] = app ? `${app.display_name} (appid ${app.appid})` : "none";
+    // The Legion's Steam keeps the FPS cap and TDP in its client settings, which load long before the
+    // performance store does after a Decky restart (v1.0.21), so read those first.
     const p = (window as any).SystemPerfStore?.msgSettingsPerApp;
-    if (p) {
-      const tdp = tdpSteam();
-      if (tdp != null) ctx["_tdp"] = tdp;
-      ctx["Performance"] = [
-        p.is_fps_limit_enabled ? `FPS cap ${p.fps_limit}` : "no FPS cap",
-        `refresh ${p.display_refresh_manual_hz}Hz`,
-        tdpContext(p),
-      ].join(", ");
-    }
+    const ss = (window as any).settingsStore;
+    const st = ss?.m_ClientSettings || ss?.clientSettings || ss?.settings || {};
+    const tdp = tdpSteam();
+    if (tdp != null) ctx["_tdp"] = tdp;
+    const fps =
+      st.gamescope_enable_app_target_framerate === true
+        ? st.gamescope_disable_framelimit !== false ? "no FPS cap" : `FPS cap ${st.gamescope_app_target_framerate}`
+        : p ? (p.is_fps_limit_enabled ? `FPS cap ${p.fps_limit}` : "no FPS cap") : null;
+    const parts = [fps, p ? `refresh ${p.display_refresh_manual_hz}Hz` : null, p || tdp != null ? tdpContext(p || {}) : null].filter(Boolean);
+    if (parts.length) ctx["Performance"] = parts.join(", ");
   } catch (e) {
     console.warn("Claude: deck context failed", e);
   }
