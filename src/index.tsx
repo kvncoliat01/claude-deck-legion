@@ -556,6 +556,13 @@ function answer(id: string, decision: "allow" | "always" | "deny", answers?: Rec
 
 /** The TDP line for Claude's context: Steam's main TDP switch where it has one (the Legion Go S; the
  *  profile's copy there stays off at 15 W), otherwise the game's profile (v1.0.21). */
+function tdpSteam(): string | null {
+  const ss = (window as any).settingsStore;
+  const st = ss?.m_ClientSettings || ss?.clientSettings || ss?.settings || {};
+  if (st.steamos_tdp_limit_enabled === undefined) return null;
+  return st.steamos_tdp_limit_enabled ? String(st.steamos_tdp_limit) : "off";
+}
+
 function tdpContext(p: any): string {
   const ss = (window as any).settingsStore;
   const st = ss?.m_ClientSettings || ss?.clientSettings || ss?.settings || {};
@@ -571,6 +578,8 @@ function deckContext(): Record<string, string> {
     ctx["Running game"] = app ? `${app.display_name} (appid ${app.appid})` : "none";
     const p = (window as any).SystemPerfStore?.msgSettingsPerApp;
     if (p) {
+      const tdp = tdpSteam();
+      if (tdp != null) ctx["_tdp"] = tdp;
       ctx["Performance"] = [
         p.is_fps_limit_enabled ? `FPS cap ${p.fps_limit}` : "no FPS cap",
         `refresh ${p.display_refresh_manual_hz}Hz`,

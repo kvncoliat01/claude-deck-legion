@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
@@ -347,6 +348,17 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         out = json.loads(self.sm._with_hardware_tdp(json.dumps({"now": {"tdp_watts": None}}), {}, wait=0, read=lambda: {"watts": 33}))
         self.assertIn("switch is off", out["hardware_note"])
         self.assertEqual(self.sm._with_hardware_tdp('{"now": {}}', {}, read=lambda: None), '{"now": {}}')
+
+    def test_tdp_reapplied_when_the_firmware_differs(self):
+        """Kevin: after switching games Steam showed 15 W on while the firmware stayed at 11."""
+        res = self.run_js("legiontdp", self.expr("set_performance", {"tdp_watts": 11, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 800}))
+        self.assertEqual(res["r"]["applied"], ["tdp (already set)"])  # firmware not known: trust Steam
+        res = self.run_js("legiontdp", self.expr("set_performance", {"tdp_watts": 11, "_hw_tdp": 15, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 800}))
+        self.assertEqual([c for c in res["calls"] if c[0] == "client"][:1], [["client", "steamos_tdp_limit_enabled", False]])
+        self.assertIn(["client", "steamos_tdp_limit_enabled", True], res["calls"])
+        self.assertIn("switched off and on", res["r"]["routes"]["tdp_reapplied"])
+        res = self.run_js("legiontdp", self.expr("set_performance", {"tdp_watts": 11, "_hw_tdp": 11, "_tdp_by_settings": True, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
+        self.assertEqual(res["r"]["applied"], ["tdp (already set)"])
 
     def test_result_names_the_profile(self):
         res = self.run_js("settingstdp", self.expr("set_performance", {"tdp_watts": 12, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
@@ -975,6 +987,51 @@ class ApprovalGuard(unittest.TestCase):
         src = open(os.path.join(ROOT, "src", "index.tsx")).read()
         self.assertIn("const APPROVAL_GUARD_MS = 1500;", src)
         self.assertEqual(src.count("useButtonsReady(ask)"), 2)
+
+
+class UnloadAndContext(unittest.TestCase):
+    def _plugin(self):
+        fake = types.ModuleType("decky")
+        fake.DECKY_PLUGIN_DIR, fake.DECKY_USER_HOME, fake.DECKY_PLUGIN_SETTINGS_DIR = ROOT, tempfile.mkdtemp(), tempfile.mkdtemp()
+        fake.logger = mock.Mock()
+        sent = []
+        async def emit(*a):
+            sent.append(a)
+            await asyncio.sleep(3600)  # Decky no longer reads while it stops the plugin
+        fake.emit = emit
+        sys.modules["decky"] = fake
+        sys.modules.pop("main", None)
+        import main
+        return main, fake, sent
+
+    def test_unload_doesnt_wait_on_emits(self):
+        main, fake, sent = self._plugin()
+        p = main.Plugin.__new__(main.Plugin)
+        p.input_block = dt.InputBlocker(None, ioctl=lambda *a: None, find=lambda: [])
+        async def quick():
+            return None
+        async def kill(fast=False):
+            await main.decky.emit("claude_status", False)  # what the reader does when Claude exits
+        p.chords = types.SimpleNamespace(stop=quick)
+        p.recorder = types.SimpleNamespace(cancel=quick, proc=None)
+        p.speaker = types.SimpleNamespace(stop=quick, proc=None)
+        p._kill = kill
+        p.proc = None
+        t = time.time()
+        with mock.patch.object(main, "_exit_backstop"):
+            asyncio.run(p._unload())
+        self.assertLess(time.time() - t, 1.0)
+        self.assertEqual(sent, [])
+
+    def test_context_says_when_tdp_differs(self):
+        main, fake, sent = self._plugin()
+        p = main.Plugin.__new__(main.Plugin)
+        with mock.patch.object(dt, "hw_tdp", return_value={"watts": 11}), mock.patch.object(dt, "battery", return_value=None):
+            out = p._with_context("hi", {"Running game": "none", "_tdp": "15"})
+            self.assertIn("TDP mismatch: Steam shows 15 W but the handheld applies 11 W", out)
+            self.assertNotIn("_tdp", out)
+            out = p._with_context("hi", {"Running game": "none", "_tdp": "11"})
+            self.assertNotIn("mismatch", out)
 
 
 class BlockGameInput(unittest.TestCase):

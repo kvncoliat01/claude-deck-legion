@@ -473,7 +473,18 @@ const settingsTdp = async (on, watts) => {
   for (let t = 0; !tdpSettingsLoaded() && t < 1500; t += 200) await sleep(200);
   if (!tdpSettingsLoaded()) { failed.push("tdp: Claude Deck couldn't find Steam's TDP setting (steamos_tdp_limit) on this Steam version. Don't retry: tell the user to set it in Quick Access > Performance, and that this is a Claude Deck bug to report"); return; }
   const want = (st) => !!st.steamos_tdp_limit_enabled === on && (watts == null || Number(st.steamos_tdp_limit) === watts);
-  if (want(steamSettings())) { done.push("tdp (already set)"); return; }
+  // Kevin (Jan 2): after switching games SteamOS can keep the last game's limit in the firmware
+  // (Silksong showed 15 W in Steam, the firmware stayed at 11). So "already set" only counts when the
+  // firmware agrees (_hw_tdp, read by the backend); otherwise switch the limit off and on again.
+  const target = watts != null ? watts : Number(steamSettings().steamos_tdp_limit);
+  const hwOff = on && ARGS._hw_tdp != null && Number(ARGS._hw_tdp) !== target;
+  if (want(steamSettings()) && !hwOff) { done.push("tdp (already set)"); return; }
+  if (want(steamSettings()) && hwOff) {
+    await setSetting("steamos_tdp_limit_enabled", false);
+    for (let t = 0; steamSettings().steamos_tdp_limit_enabled && t < 1500; t += 100) await sleep(100);
+    await sleep(300);
+    routes.tdp_reapplied = `the handheld applied ${ARGS._hw_tdp} W while Steam showed ${target} W, so the limit was switched off and on`;
+  }
   const ss = window.settingsStore;
   const writer = ss && typeof ss.GetClientSetting === "function" ? "settingsStore.GetClientSetting setter" : ss && typeof ss.SetClientSetting === "function" ? "settingsStore.SetClientSetting" : ss && typeof ss.SetSetting === "function" ? "settingsStore.SetSetting" : "Steam's settings writer";
   if (watts != null) await setSetting("steamos_tdp_limit", watts);
@@ -1090,6 +1101,9 @@ def _call_tool(name, args):
                 args = dict(args, _tdp_range=rng)
             if dev == "legion_go_s":
                 args = dict(args, _tdp_by_settings=True)
+            hw = deck_tools.hw_tdp()
+            if hw and hw.get("watts") is not None:
+                args = dict(args, _hw_tdp=hw["watts"])
         except Exception:
             pass
     if name in ("tdp_plugins", "get_performance", "set_performance"):
@@ -1121,6 +1135,11 @@ def _call_tool(name, args):
                     hw = deck_tools.hw_tdp()
                     if hw:
                         data["hardware_tdp_watts"] = hw.get("watts")
+                        tdp = data.get("tdp") or {}
+                        if tdp.get("enabled") and tdp.get("watts") is not None and hw.get("watts") != tdp.get("watts"):
+                            data["tdp_mismatch"] = (f"Steam shows {tdp['watts']} W but the handheld applies {hw.get('watts')} W "
+                                                    "(SteamOS can keep the previous game's limit); set_performance with the "
+                                                    "same tdp_watts re-applies it")
                         data["hardware_note"] = ("hardware_tdp_watts is the power limit the firmware applies right now; "
                                                  "Steam's TDP switch (tdp) is what Claude changes")
                 except Exception:

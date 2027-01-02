@@ -575,6 +575,12 @@ class Plugin:
         decky.logger.info("Claude plugin loaded (session %s)", self.session_id)
 
     async def _unload(self):
+        # While Decky stops the plugin, nothing reads our messages any more, and an emit from the Claude
+        # process's reader (it ends when Claude is closed) blocked the whole loop: test8 and test12
+        # logged controller, mic and voice but never "claude took", and Decky killed it at 5 s.
+        async def _no_emit(*a, **k):
+            return None
+        decky.emit = _no_emit
         # Decky sends SIGTERM and kills the plugin 5 s later. Its own shutdown runs this, then stops the
         # loop and exits, but Python then waits for any leftover thread (a download, a slow helper), and
         # test4's 3.5 s limit on these steps alone still missed Decky's 5 s (Kevin's installs, Jan 1).
@@ -951,9 +957,19 @@ class Plugin:
             notes = os.path.join(GAMES_DIR, f"{m.group(1)}.md")
             os.makedirs(GAMES_DIR, exist_ok=True)
             context["Game notes"] = notes + ("" if os.path.exists(notes) else " (none yet)")
+        steam_tdp = context.pop("_tdp", None)  # the frontend's reading of Steam's TDP switch: watts or "off"
         lines = [f"{k}: {v}" for k, v in context.items() if v not in (None, "")]
         if bat := deck_tools.battery():
             lines.append(f"Battery: {bat}")
+        # Kevin (Jan 2): after switching games SteamOS can keep the last game's limit in the firmware
+        # while Steam shows the new one, so say when the two differ.
+        try:
+            hw = (deck_tools.hw_tdp() or {}).get("watts")
+            if hw is not None and steam_tdp not in (None, "", "off") and int(float(steam_tdp)) != hw:
+                lines.append(f"TDP mismatch: Steam shows {steam_tdp} W but the handheld applies {hw} W; "
+                             "set_performance with the same tdp_watts re-applies it")
+        except (ValueError, TypeError):
+            pass
         head = "<deck_context>\n" + "\n".join(lines) + "\n</deck_context>\n\n" if lines else ""
         return head + prompt
 
