@@ -348,6 +348,12 @@ eval(require("fs").readFileSync(0, "utf8")).then(r => console.log(JSON.stringify
         self.assertIn("switch is off", out["hardware_note"])
         self.assertEqual(self.sm._with_hardware_tdp('{"now": {}}', {}, read=lambda: None), '{"now": {}}')
 
+    def test_result_names_the_profile(self):
+        res = self.run_js("settingstdp", self.expr("set_performance", {"tdp_watts": 12, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
+        self.assertIn("general profile", res["r"]["applies_to"])
+        res = self.run_js("settingstdp", self.expr("set_performance", {"per_game_profile": True, "tdp_watts": 12, "_tdp_range": {"min": 5, "max": 33}, "_wait_ms": 300}))
+        self.assertIn("own profile", res["r"]["applies_to"])
+
     def test_tdp_on_the_legions_client_settings(self):
         """test11: on the Legion the values are in settingsStore.m_ClientSettings, written by SetClientSetting."""
         res = self.run_js("legiontdp", self.expr("get_performance", {"_tdp_by_settings": True}))
@@ -955,6 +961,15 @@ class ApprovalGuard(unittest.TestCase):
         p.asks["r2"]["ts"] = _t.time() - 2
         asyncio.run(p._approval_keys(0x80, 0x200))
         self.assertEqual(answered, [("r2", "allow")])
+
+    def test_no_separate_hardware_check(self):
+        """Kevin: Claude ran a Bash check of the hardware limit next to set_performance (an extra approval)."""
+        main_src = open(os.path.join(ROOT, "main.py")).read()
+        mcp_src = open(os.path.join(ROOT, "steam_mcp.py")).read()
+        self.assertIn("Don't check it separately with Bash", main_src)
+        self.assertIn("so don't check it separately with Bash", mcp_src)
+        self.assertIn("game it applies to by name", main_src)
+        self.assertIn("general profile", main_src)
 
     def test_cards_show_when_buttons_are_ready(self):
         src = open(os.path.join(ROOT, "src", "index.tsx")).read()

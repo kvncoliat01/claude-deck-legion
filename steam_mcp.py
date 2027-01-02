@@ -312,7 +312,9 @@ return { perf_api_available: !!(SteamClient.System && SteamClient.System.Perf) &
     "set_performance": {
         "description": "Change Game Mode performance settings. Omit a field to leave it unchanged. "
                        "fps_limit/refresh_hz apply to the current game's profile (or global profile). Every change is read back "
-                       "from Steam; an error means it didn't take.",
+                       "from Steam; an error means it didn't take. After a TDP change the result includes hardware_tdp_watts, "
+                       "the power limit the firmware applies (read about 3 s later), so don't check it separately with Bash "
+                       "or another tool: each extra check needs its own approval.",
         "schema": {
             "fps_limit": {"type": "integer", "description": "FPS cap; 0 disables the cap. Without VRR it must be one of the caps Steam offers "
                           "(get_performance's limits.fps_limit_options); with VRR on (per_app.is_vrr_enabled) any value from 10 works"},
@@ -524,6 +526,10 @@ return { applied: done, verified: true, now: { fps_limit: pa.is_fps_limit_enable
          tdp_watts: tdpNow(pa).watts, tdp_enabled: tdpNow(pa).enabled, per_game_profile: profileOn(pa) },
          routes, steam_store_note: soft.length ? soft.join("; ") : undefined, confirmed_by_steam: canConfirm, steam_updates_seen: notices,
          profile: { current_game_id: stateMsg.current_game_id ?? fresh()?.nCurrentGameID, active_profile_game_id: stateMsg.active_profile_game_id ?? fresh()?.nActiveProfileGameID },
+         // Steam saves TDP (and the rest) per game: which profile this went into, by game name (Kevin, Jan 2).
+         applies_to: (() => { const on = profileOn(pa); const cur = String(stateMsg.current_game_id ?? fresh()?.nCurrentGameID ?? "");
+           const app = runningApps().find(a => String(a.appid) === cur); const name = app ? app.display_name : (cur && cur !== "0" ? "game " + cur : "no game");
+           return on ? `${name}'s own profile` : on === false ? `the general profile (used by ${name} and every game without its own profile)` : `unknown profile (${name})`; })(),
          vrr: !!pa.is_vrr_enabled, per_app: pa, limits: limits(), tdp: tdpNow(pa) };
 """,
     },

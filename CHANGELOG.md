@@ -5,6 +5,8 @@ support. Downloads are in the [updates folder](updates/).
 
 ## v1.0.21
 - The FPS slider now follows Claude's cap on the Legion Go S (Kevin confirmed on v1.0.20: 90 FPS in the game and on the slider).
+- Steam saves the TDP limit per game, so Claude always says which game a TDP limit applies to, or that it went into the general profile that every game without its own profile uses.
+- Claude no longer runs its own command to check the power limit after a TDP change, which needed an extra approval. The change's result already includes it.
 - Y1 + A and Y1 + B do nothing for the first 1.5 seconds after an approval appears, so a second press meant for the previous approval can't answer the next one (Kevin saw one allowed a second after it showed). The card says "One moment" until the buttons are ready.
 - Approve with the controller. Over a game, the Allow or Deny pop-up showed but taps went through to the game. Now hold Y1 and press A to allow, or hold Y1 and press B to deny. The back paddle has to be held, so a plain A or B meant for the game never answers it, and only a press made after the pop-up appears counts. The pop-up says so. Questions and plans still wait in the Claude panel.
 - If an approval comes while the Claude panel is open, its pop-up now shows as soon as the panel closes, so a change never sits waiting with no pop-up. The Decky log now says when an approval arrives, when its pop-up shows and why one didn't.

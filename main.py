@@ -214,9 +214,16 @@ def _system_prompt():
         text += ("\n- This handheld is a Lenovo Legion Go S running SteamOS, not a Steam Deck. When hardware "
                  "matters (buttons, screen, performance, battery, mods, compatibility reports), give advice "
                  "for the Legion Go S: its 8-inch 1920x1200 screen (up to 120 Hz with VRR), its TDP range "
-                 "(check get_performance's limits before setting one), and its buttons: Legion and QAM "
+                 "(get_performance's tdp_range, 5-33 W), and its buttons: Legion and QAM "
                  "buttons, two back paddles Y1 (left) and Y2 (right), no L5/R5 and no left trackpad. "
-                 "Steam Deck compatibility ratings are a rough guide only, because the screen and chip differ.")
+                 "Steam Deck compatibility ratings are a rough guide only, because the screen and chip differ."
+                 "\n- TDP: set_performance's result already includes the handheld's real power limit "
+                 "(hardware_tdp_watts, read from the firmware after the change), and get_performance shows it "
+                 "too. Don't check it separately with Bash or any other command, before, during or after the "
+                 "change: each extra check needs its own approval from the user."
+                 "\n- Steam saves the TDP limit per game. Whenever you set or report a TDP limit, say which "
+                 "game it applies to by name (set_performance's applies_to). If the game has no profile of its "
+                 "own, say that it went into the general profile, which every game without its own profile uses.")
     try:
         plugins = deck_tools.tdp_plugins()
     except Exception:
